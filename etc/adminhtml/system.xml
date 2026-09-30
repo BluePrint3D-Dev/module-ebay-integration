@@ -1,0 +1,100 @@
+<?xml version="1.0"?>
+<!--
+/**
+ * Copyright (c) 2026 BluePrint3D Ltd. All rights reserved.
+ *
+ * Commercial Software License (EULA)
+ * This software is licensed, not sold. Unauthorized reproduction, distribution,
+ * reverse engineering, or sublicensing of this source code, modified or
+ * unmodified, without an active license agreement from BluePrint3D Ltd
+ * is strictly prohibited.
+ *
+ * @author    BluePrint3D Ltd <support@blueprint3d.dev>
+ * @copyright 2026 BluePrint3D Ltd (Company No. 13473806)
+ * @license   Commercial Proprietary EULA (See LICENSE.txt)
+ */
+-->
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
+    <system>
+        <tab id="blueprint3d" translate="label" sortOrder="999">
+            <label>BluePrint3D</label>
+        </tab>
+        <section id="ebay_integration" translate="label" sortOrder="11" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>eBay Integration</label>
+            <tab>blueprint3d</tab>
+            <resource>BluePrint3D_EbayIntegration::config</resource>
+
+            <group id="api" translate="label" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>eBay API Credentials</label>
+                <field id="environment" translate="label" type="select" sortOrder="5" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Environment</label>
+                    <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\Environment</source_model>
+                    <comment><![CDATA[eBay strictly separates Sandbox and Production - each has its own App ID/Cert ID/RuName. Test in Sandbox before switching to Production.]]></comment>
+                </field>
+                <field id="app_id" translate="label" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>App ID (Client ID)</label>
+                </field>
+                <field id="cert_id" translate="label" type="obscure" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Cert ID (Client Secret)</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                </field>
+                <field id="ru_name" translate="label" type="text" sortOrder="25" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>RuName (eBay Redirect URL name)</label>
+                    <comment><![CDATA[Registered against your app in the eBay Developer Portal - NOT a real URL. eBay maps this to the actual callback on their side.]]></comment>
+                </field>
+                <field id="marketplace_id" translate="label" type="text" sortOrder="27" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Marketplace ID</label>
+                    <comment><![CDATA[e.g. EBAY_GB for the UK site, EBAY_US for the US site. Sent as X-EBAY-C-MARKETPLACE-ID on every Sell API call.]]></comment>
+                </field>
+                <!-- OAuth Button -->
+                <field id="auth_button" translate="label" type="button" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <frontend_model>BluePrint3D\EbayIntegration\Block\Adminhtml\System\Config\Form\Button</frontend_model>
+                </field>
+            </group>
+
+            <group id="listing_defaults" translate="label" type="text" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Listing Defaults</label>
+                <field id="sync_button" translate="label" type="button" sortOrder="5" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Sync from eBay</label>
+                    <frontend_model>BluePrint3D\EbayIntegration\Block\Adminhtml\System\Config\SyncButton</frontend_model>
+                    <comment>Fetches your Payment/Fulfillment/Return Policies and Inventory Locations from eBay, so you can pick which one to use below. eBay requires all four to exist and be opted into Business Policies before any offer can publish.</comment>
+                </field>
+                <field id="payment_policy_id" translate="label" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Payment Policy</label>
+                    <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\PaymentPolicy</source_model>
+                </field>
+                <field id="fulfillment_policy_id" translate="label" type="select" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Fulfillment Policy</label>
+                    <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\FulfillmentPolicy</source_model>
+                </field>
+                <field id="return_policy_id" translate="label" type="select" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Return Policy</label>
+                    <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\ReturnPolicy</source_model>
+                </field>
+                <field id="merchant_location_key" translate="label" type="select" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Inventory Location</label>
+                    <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\InventoryLocation</source_model>
+                </field>
+            </group>
+
+            <group id="sync_settings" translate="label" type="text" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Product Sync Settings</label>
+                <field id="mode" translate="label" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Sync Mode</label>
+                    <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\SyncMode</source_model>
+                    <comment>Real-time will sync instantly upon saving a product. Cron will queue products and sync them in the background (better for performance).</comment>
+                </field>
+                <field id="unsupported_options" translate="label" type="select" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Unsupported Options Handling</label>
+                    <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\UnsupportedOptions</source_model>
+                    <comment><![CDATA[How should the sync engine handle custom options that eBay does not support (e.g. more than 2 priced dropdowns, or a multi-select)?<br/><b>Strict:</b> Abort the sync completely and log an error.<br/><b>Lenient:</b> Strip unsupported options, sync what it can, and log a warning.]]></comment>
+                </field>
+                <field id="upgrade_notice" translate="label" type="button" sortOrder="1" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Freemium Version</label>
+                    <frontend_model>BluePrint3D\EbayIntegration\Block\Adminhtml\System\Config\UpgradeButton</frontend_model>
+                    <comment><![CDATA[Currently running the Freemium Tier (20 Product Limit). Upgrade to Pro to unlock unlimited catalog syncing and price markup rules.]]></comment>
+                </field>
+            </group>
+        </section>
+    </system>
+</config>

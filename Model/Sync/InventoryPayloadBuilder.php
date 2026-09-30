@@ -1,0 +1,153 @@
+<?php
+/**
+ * Copyright (c) 2026 BluePrint3D Ltd. All rights reserved.
+ *
+ * Commercial Software License (EULA)
+ * This software is licensed, not sold. Unauthorized reproduction, distribution,
+ * reverse engineering, or sublicensing of this source code, modified or
+ * unmodified, without an active license agreement from BluePrint3D Ltd
+ * is strictly prohibited.
+ *
+ * @author    BluePrint3D Ltd <support@blueprint3d.dev>
+ * @copyright 2026 BluePrint3D Ltd (Company No. 13473806)
+ * @license   Commercial Proprietary EULA (See LICENSE.txt)
+ */
+namespace BluePrint3D\EbayIntegration\Model\Sync;
+
+use Magento\Catalog\Model\Product;
+
+/**
+ * Class InventoryPayloadBuilder
+ * Builds an eBay Inventory Item Group (variations) for priced dropdown/radio custom
+ * options - the only eBay mechanism that supports per-value pricing.
+ *
+ * Structurally different from Etsy here: eBay requires a distinct SKU per variation
+ * combination (Magento custom options carry no per-value SKU of their own), so this
+ * generates synthetic SKUs ({baseSku}-V1, -V2, ...) and a full inventory item + offer
+ * payload per variant, alongside the group payload that ties them together.
+ */
+class InventoryPayloadBuilder
+{
+    /**
+     * Assemble the inventory item group plus one inventory item + offer payload per
+     * variant combination, for up to 2 priced dropdowns.
+     *
+     * @param Product $product
+     * @param array $pricedDropdowns Each entry: ['title' => string, 'values' => [['label' => string, 'price' => float], ...]]
+     * @param float $basePrice
+     * @param int $qty
+     * @param string $currency
+     * @param array $sharedInventoryItemFields ['condition', 'title', 'description', 'imageUrls']
+     * @param array $sharedOfferFields ['marketplaceId', 'categoryId', 'listingDescription', 'listingPolicies', 'merchantLocationKey']
+     * @return array|null Null when there are no priced dropdowns to sync.
+     */
+    public function build(
+        Product $product,
+        array $pricedDropdowns,
+        float $basePrice,
+        int $qty,
+        string $currency,
+        array $sharedInventoryItemFields,
+        array $sharedOfferFields
+    ): ?array {
+        if (empty($pricedDropdowns)) {
+            return null;
+        }
+
+        $baseSku = (string)$product->getSku();
+        $combinations = $this->buildCombinations($pricedDropdowns);
+
+        $specifications = [];
+        foreach ($pricedDropdowns as $dropdown) {
+            $specifications[] = [
+                'name' => $dropdown['title'],
+                'values' => array_values(array_unique(array_column($dropdown['values'], 'label'))),
+            ];
+        }
+
+        $variantSkus = [];
+        $variants = [];
+
+        foreach ($combinations as $index => $combination) {
+            $variantSku = $baseSku . '-V' . ($index + 1);
+            $variantSkus[] = $variantSku;
+
+            $priceDelta = 0.0;
+            $aspects = [];
+            foreach ($combination as $entry) {
+                $priceDelta += $entry['value']['price'];
+                $aspects[$entry['title']] = [$entry['value']['label']];
+            }
+
+            $variants[] = [
+                'sku' => $variantSku,
+                'inventoryItem' => [
+                    'condition' => $sharedInventoryItemFields['condition'],
+                    'product' => [
+                        'title' => $sharedInventoryItemFields['title'],
+                        'description' => $sharedInventoryItemFields['description'],
+                        'imageUrls' => $sharedInventoryItemFields['imageUrls'],
+                        'aspects' => $aspects,
+                    ],
+                    'availability' => [
+                        'shipToLocationAvailability' => ['quantity' => $qty]
+                    ]
+                ],
+                'offer' => [
+                    'sku' => $variantSku,
+                    'marketplaceId' => $sharedOfferFields['marketplaceId'],
+                    'format' => 'FIXED_PRICE',
+                    'availableQuantity' => $qty,
+                    'categoryId' => $sharedOfferFields['categoryId'],
+                    'listingDescription' => $sharedOfferFields['listingDescription'],
+                    'listingPolicies' => $sharedOfferFields['listingPolicies'],
+                    'merchantLocationKey' => $sharedOfferFields['merchantLocationKey'],
+                    'pricingSummary' => [
+                        'price' => [
+                            'value' => number_format(round($basePrice + $priceDelta, 2), 2, '.', ''),
+                            'currency' => $currency,
+                        ]
+                    ]
+                ],
+            ];
+        }
+
+        return [
+            'groupKey' => $baseSku,
+            'group' => [
+                'title' => $sharedInventoryItemFields['title'],
+                'description' => $sharedInventoryItemFields['description'],
+                'variesBy' => ['specifications' => $specifications],
+                'variantSKUs' => $variantSkus,
+                'imageUrls' => $sharedInventoryItemFields['imageUrls'],
+            ],
+            'variants' => $variants,
+        ];
+    }
+
+    /**
+     * Build the Cartesian product of value combinations across up to 2 dropdowns.
+     *
+     * @param array $pricedDropdowns Each entry: ['title' => string, 'values' => array]
+     * @return array List of combinations, each a list of ['title', 'value'] entries.
+     */
+    private function buildCombinations(array $pricedDropdowns): array
+    {
+        $combinations = [[]];
+
+        foreach ($pricedDropdowns as $dropdown) {
+            $next = [];
+            foreach ($combinations as $existing) {
+                foreach ($dropdown['values'] as $value) {
+                    $next[] = array_merge($existing, [[
+                        'title' => $dropdown['title'],
+                        'value' => $value
+                    ]]);
+                }
+            }
+            $combinations = $next;
+        }
+
+        return $combinations;
+    }
+}

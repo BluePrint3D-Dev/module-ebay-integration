@@ -1,0 +1,18 @@
+{
+    "blueprint3d_ebay_queue": {
+        "column": {
+            "queue_id": true,
+            "product_id": true,
+            "status": true,
+            "message": true,
+            "created_at": true
+        },
+        "constraint": {
+            "PRIMARY": true
+        },
+        "index": {
+            "BLUEPRINT3D_EBAY_QUEUE_PRODUCT_ID": true,
+            "BLUEPRINT3D_EBAY_QUEUE_STATUS": true
+        }
+    }
+}

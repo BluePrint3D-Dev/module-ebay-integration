@@ -1,0 +1,272 @@
+<?php
+/**
+ * Copyright (c) 2026 BluePrint3D Ltd. All rights reserved.
+ *
+ * Commercial Software License (EULA)
+ * This software is licensed, not sold. Unauthorized reproduction, distribution,
+ * reverse engineering, or sublicensing of this source code, modified or
+ * unmodified, without an active license agreement from BluePrint3D Ltd
+ * is strictly prohibited.
+ *
+ * @author    BluePrint3D Ltd <support@blueprint3d.dev>
+ * @copyright 2026 BluePrint3D Ltd (Company No. 13473806)
+ * @license   Commercial Proprietary EULA (See LICENSE.txt)
+ */
+namespace BluePrint3D\EbayIntegration\Model\Sync;
+
+use Magento\Catalog\Model\Product;
+use Magento\Catalog\Model\Product\Media\Config as MediaConfig;
+use Magento\CatalogInventory\Api\StockRegistryInterface;
+use Magento\Catalog\Api\CategoryRepositoryInterface;
+use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\Exception\LocalizedException;
+use Psr\Log\LoggerInterface;
+
+/**
+ * Class PayloadBuilder
+ * Constructs the Inventory Item and Offer payloads required by eBay's Sell Inventory API.
+ *
+ * Two structural differences from Etsy worth noting: eBay's listingDescription accepts
+ * HTML directly (Etsy requires stripped plain text), and eBay wants absolute image URLs
+ * on the inventory item rather than a separate upload-then-attach step.
+ */
+class PayloadBuilder
+{
+    /**
+     * eBay's fixed title length limit (80 characters, vs Etsy's 140).
+     */
+    private const TITLE_MAX_LENGTH = 80;
+
+    /**
+     * eBay accepts at most 12 image URLs per inventory item.
+     */
+    private const MAX_IMAGES = 12;
+
+    /**
+     * Currency per marketplace ID - covers the marketplaces BluePrint3D actually sells
+     * into; extend this map before enabling a marketplace not listed here.
+     */
+    private const MARKETPLACE_CURRENCIES = [
+        'EBAY_GB' => 'GBP',
+        'EBAY_US' => 'USD',
+        'EBAY_DE' => 'EUR',
+        'EBAY_FR' => 'EUR',
+        'EBAY_IT' => 'EUR',
+        'EBAY_ES' => 'EUR',
+        'EBAY_AU' => 'AUD',
+        'EBAY_CA' => 'CAD',
+    ];
+
+    /**
+     * @var StockRegistryInterface
+     */
+    protected $stockRegistry;
+
+    /**
+     * @var CategoryRepositoryInterface
+     */
+    protected $categoryRepository;
+
+    /**
+     * @var ScopeConfigInterface
+     */
+    protected $scopeConfig;
+
+    /**
+     * @var MediaConfig
+     */
+    protected $mediaConfig;
+
+    /**
+     * @var LoggerInterface
+     */
+    protected $logger;
+
+    /**
+     * PayloadBuilder constructor.
+     *
+     * @param StockRegistryInterface $stockRegistry
+     * @param CategoryRepositoryInterface $categoryRepository
+     * @param ScopeConfigInterface $scopeConfig
+     * @param MediaConfig $mediaConfig
+     * @param LoggerInterface $logger
+     */
+    public function __construct(
+        StockRegistryInterface $stockRegistry,
+        CategoryRepositoryInterface $categoryRepository,
+        ScopeConfigInterface $scopeConfig,
+        MediaConfig $mediaConfig,
+        LoggerInterface $logger
+    ) {
+        $this->stockRegistry = $stockRegistry;
+        $this->categoryRepository = $categoryRepository;
+        $this->scopeConfig = $scopeConfig;
+        $this->mediaConfig = $mediaConfig;
+        $this->logger = $logger;
+    }
+
+    /**
+     * Assemble the Inventory Item payload (PUT /sell/inventory/v1/inventory_item/{sku}).
+     * This call is a full upsert - no create-vs-update branching needed, unlike Etsy.
+     *
+     * @param Product $product
+     * @param string|null $personalizationInstructions
+     * @return array
+     */
+    public function buildInventoryItem(Product $product, ?string $personalizationInstructions): array
+    {
+        $qty = max(0, (int)$this->stockRegistry->getStockItem($product->getId())->getQty());
+
+        $productSection = [
+            'title' => substr((string)$product->getName(), 0, self::TITLE_MAX_LENGTH),
+            'description' => $this->formatDescription($product),
+            'imageUrls' => $this->getImageUrls($product),
+        ];
+
+        if ($personalizationInstructions !== null && $personalizationInstructions !== '') {
+            $productSection['aspects'] = ['Personalization Instructions' => [$personalizationInstructions]];
+        }
+
+        return [
+            'condition' => $product->getData('ebay_condition') ?: 'NEW',
+            'product' => $productSection,
+            'availability' => [
+                'shipToLocationAvailability' => ['quantity' => $qty]
+            ]
+        ];
+    }
+
+    /**
+     * Assemble the Offer payload (POST/PUT /sell/inventory/v1/offer[/{offerId}]).
+     *
+     * @param Product $product
+     * @param string $categoryId
+     * @return array
+     * @throws LocalizedException
+     */
+    public function buildOffer(Product $product, string $categoryId): array
+    {
+        $marketplaceId = $this->scopeConfig->getValue('ebay_integration/api/marketplace_id') ?: 'EBAY_GB';
+        $qty = max(0, (int)$this->stockRegistry->getStockItem($product->getId())->getQty());
+
+        $paymentPolicyId = $this->scopeConfig->getValue('ebay_integration/listing_defaults/payment_policy_id');
+        $fulfillmentPolicyId = $this->scopeConfig->getValue('ebay_integration/listing_defaults/fulfillment_policy_id');
+        $returnPolicyId = $this->scopeConfig->getValue('ebay_integration/listing_defaults/return_policy_id');
+        $merchantLocationKey = $this->scopeConfig->getValue('ebay_integration/listing_defaults/merchant_location_key');
+
+        if (!$paymentPolicyId || !$fulfillmentPolicyId || !$returnPolicyId || !$merchantLocationKey) {
+            throw new LocalizedException(
+                __(
+                    'eBay Listing Defaults are incomplete - Payment/Fulfillment/Return Policy and '
+                    . 'Inventory Location must all be selected under eBay Integration > Listing Defaults '
+                    . 'before any product can sync.'
+                )
+            );
+        }
+
+        return [
+            'sku' => (string)$product->getSku(),
+            'marketplaceId' => $marketplaceId,
+            'format' => 'FIXED_PRICE',
+            'availableQuantity' => $qty,
+            'categoryId' => $categoryId,
+            'listingDescription' => $this->formatDescription($product),
+            'listingPolicies' => [
+                'paymentPolicyId' => $paymentPolicyId,
+                'fulfillmentPolicyId' => $fulfillmentPolicyId,
+                'returnPolicyId' => $returnPolicyId,
+            ],
+            'merchantLocationKey' => $merchantLocationKey,
+            'pricingSummary' => [
+                'price' => [
+                    'value' => number_format($this->getCalculatedPrice($product), 2, '.', ''),
+                    'currency' => self::MARKETPLACE_CURRENCIES[$marketplaceId] ?? 'GBP',
+                ]
+            ]
+        ];
+    }
+
+    /**
+     * Calculates base product price.
+     *
+     * PUBLIC method so the Pro plugin (ApplyPriceRulePlugin) can intercept and apply markups.
+     *
+     * @param Product $product
+     * @return float
+     */
+    public function getCalculatedPrice(Product $product): float
+    {
+        $price = $product->getFinalPrice() ?: $product->getPrice();
+        return (float)$price;
+    }
+
+    /**
+     * Extracts the mapped eBay leaf Category ID from the product's categories.
+     *
+     * @param Product $product
+     * @return string|null
+     */
+    public function getEbayCategoryId(Product $product): ?string
+    {
+        foreach ($product->getCategoryIds() as $categoryId) {
+            $category = $this->categoryRepository->get($categoryId);
+            $ebayCategoryId = trim((string)$category->getData('ebay_category_id'));
+            if ($ebayCategoryId !== '') {
+                return $ebayCategoryId;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * eBay's listingDescription accepts HTML directly, so this only needs to strip the
+     * parts that would actively break rendering or leak internal markup - not the full
+     * plain-text conversion Etsy's formatDescription() does.
+     *
+     * @param Product $product
+     * @return string
+     */
+    private function formatDescription(Product $product): string
+    {
+        $desc = (string)($product->getDescription() ?: $product->getName());
+
+        $desc = preg_replace('/<style\b[^>]*>(.*?)<\/style>/is', '', $desc);
+        $desc = preg_replace('/<script\b[^>]*>(.*?)<\/script>/is', '', $desc);
+        $desc = preg_replace('/\{\{.*?\}\}/s', '', (string)$desc);
+
+        return trim((string)$desc);
+    }
+
+    /**
+     * Absolute image URLs for the product's gallery, in position order, capped at
+     * eBay's per-item limit.
+     *
+     * @param Product $product
+     * @return string[]
+     */
+    private function getImageUrls(Product $product): array
+    {
+        $galleryImages = $product->getMediaGalleryImages();
+        if (!$galleryImages || $galleryImages->getSize() === 0) {
+            return [];
+        }
+
+        $imagesArray = $galleryImages->getItems();
+        usort($imagesArray, function ($a, $b) {
+            return (int)$a->getPosition() <=> (int)$b->getPosition();
+        });
+
+        $urls = [];
+        foreach ($imagesArray as $image) {
+            if (count($urls) >= self::MAX_IMAGES) {
+                break;
+            }
+            $file = $image->getFile();
+            if ($file) {
+                $urls[] = $this->mediaConfig->getMediaUrl($file);
+            }
+        }
+
+        return $urls;
+    }
+}
