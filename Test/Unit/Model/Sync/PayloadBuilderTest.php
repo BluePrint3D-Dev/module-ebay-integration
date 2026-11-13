@@ -196,7 +196,8 @@ class PayloadBuilderTest extends TestCase
         $item = $this->builder()->buildInventoryItem($product, null);
         $offer = $this->builder()->buildOffer($product, '183341');
 
-        $this->assertLessThanOrEqual(4000, mb_strlen($item['product']['description']));
+        $this->assertLessThanOrEqual(3500, mb_strlen($item['product']['description']));
+        $this->assertLessThanOrEqual(3800, strlen($item['product']['description']));
         $this->assertStringNotContainsString('<', $item['product']['description']);
         $this->assertStringContainsString('<p>', $offer['listingDescription']);
         $this->assertStringNotContainsString('data-content-type', $offer['listingDescription']);

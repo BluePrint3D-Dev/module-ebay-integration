@@ -102,10 +102,11 @@ class DescriptionSanitizer
      * the text is cut at the last whole word and never in the middle of one.
      *
      * @param string $html
-     * @param int $limit
+     * @param int $limit Maximum characters.
+     * @param int|null $byteLimit Optional maximum UTF-8 bytes (emoji and accents take several each).
      * @return string
      */
-    public function toPlainText(string $html, int $limit): string
+    public function toPlainText(string $html, int $limit, ?int $byteLimit = null): string
     {
         $html = $this->sanitize($html);
         // Keep paragraph and line breaks as line breaks before the tags are removed.
@@ -116,14 +117,30 @@ class DescriptionSanitizer
         $text = (string)preg_replace('/ ?\R ?/u', "\n", $text);
         $text = trim((string)preg_replace('/\n{3,}/', "\n\n", $text));
 
+        $text = $this->cutAtWord($text, $limit);
+
+        if ($byteLimit !== null && strlen($text) > $byteLimit) {
+            $text = $this->cutAtWord((string)mb_strcut($text, 0, $byteLimit, 'UTF-8'), $limit);
+        }
+
+        return $text;
+    }
+
+    /**
+     * Shorten to at most $limit characters, ending on a whole word where one is close enough.
+     *
+     * @param string $text
+     * @param int $limit
+     * @return string
+     */
+    private function cutAtWord(string $text, int $limit): string
+    {
         if (mb_strlen($text) <= $limit) {
             return $text;
         }
 
         $head = mb_substr($text, 0, $limit);
-        $space = mb_strrpos($head, ' ');
-        $newline = mb_strrpos($head, "\n");
-        $cut = max((int)$space, (int)$newline);
+        $cut = max((int)mb_strrpos($head, ' '), (int)mb_strrpos($head, "\n"));
 
         return rtrim($cut > (int)($limit * 0.8) ? mb_substr($head, 0, $cut) : $head);
     }

@@ -106,6 +106,22 @@ class DescriptionSanitizerTest extends TestCase
         $this->assertStringEndsWith('word', $out);
     }
 
+    public function testPlainTextStaysWithinTheByteLimitWhenFullOfEmoji(): void
+    {
+        $item = '<li>🔹 Handcrafted in our UK workshop – dispatched in 2-3 days</li>';
+        $html = '<ul>' . str_repeat($item, 120) . '</ul>';
+        $out = $this->sanitizer->toPlainText($html, 3500, 3800);
+
+        $this->assertLessThanOrEqual(3800, strlen($out));
+        $this->assertLessThanOrEqual(3500, mb_strlen($out));
+        $this->assertTrue(mb_check_encoding($out, 'UTF-8'));
+
+        // The cut falls on a whole word: the text continues with whitespace right after it.
+        $full = $this->sanitizer->toPlainText($html, 1000000);
+        $this->assertStringStartsWith($out, $full);
+        $this->assertMatchesRegularExpression('/\s/u', mb_substr($full, mb_strlen($out), 1));
+    }
+
     public function testPlainTextOfPageBuilderMarkupHasNoTagsOrAttributes(): void
     {
         $html = '<div data-content-type="row" data-appearance="contained"><div data-element="inner">'

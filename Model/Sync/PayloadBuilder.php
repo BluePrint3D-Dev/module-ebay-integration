@@ -39,9 +39,15 @@ class PayloadBuilder
 
     /**
      * eBay's inventory item description is limited to 4000 characters (the offer's
-     * listingDescription, which buyers see, allows far more).
+     * listingDescription, which buyers see, allows far more). eBay measured a text cut at exactly
+     * 4000 characters as too long (emoji and line breaks count for more), so keep a safety margin.
      */
-    private const ITEM_DESCRIPTION_MAX_LENGTH = 4000;
+    private const ITEM_DESCRIPTION_MAX_LENGTH = 3500;
+
+    /**
+     * The same limit counted in UTF-8 bytes.
+     */
+    private const ITEM_DESCRIPTION_MAX_BYTES = 3800;
 
     /**
      * eBay accepts at most 24 image URLs per inventory item.
@@ -326,7 +332,8 @@ class PayloadBuilder
     {
         $text = $this->descriptionSanitizer->toPlainText(
             (string)($product->getDescription() ?: $product->getName()),
-            self::ITEM_DESCRIPTION_MAX_LENGTH
+            self::ITEM_DESCRIPTION_MAX_LENGTH,
+            self::ITEM_DESCRIPTION_MAX_BYTES
         );
 
         return $text !== '' ? $text : $this->buildTitle((string)$product->getName());
