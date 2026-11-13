@@ -58,6 +58,17 @@ class ErrorHintTest extends TestCase
         $this->assertSame($message, $this->hint->explain($message));
     }
 
+    public function testHintsReadEbaysMessageNotTheFieldNamesAroundIt(): void
+    {
+        $message = 'EBAY SYNC FAILED: eBay API Error (400): {"errors":[{"errorId":25718,"domain":"API_INVENTORY",'
+            . '"category":"Request","message":"Invalid value for description. The length should be between 1 '
+            . 'and 4000 characters."}]}';
+        $out = $this->hint->explain($message);
+
+        $this->assertStringContainsString('rejected the description', $out);
+        $this->assertStringNotContainsString('rejected the category', $out);
+    }
+
     public function testUnrecognisedMessageIsReturnedUnchanged(): void
     {
         $message = 'Something nobody has seen before';

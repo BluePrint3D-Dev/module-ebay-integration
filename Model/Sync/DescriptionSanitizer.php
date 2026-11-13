@@ -72,6 +72,14 @@ class DescriptionSanitizer
             $html
         );
 
+        // Page Builder and theme clutter: data-* hooks, classes, ids, inline styles, ARIA/role attributes.
+        $html = (string)preg_replace(
+            '/\s+(data-[a-z0-9_:-]+|class|id|style|role|contenteditable|aria-[a-z-]+)\s*='
+            . '\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i',
+            '',
+            $html
+        );
+
         // eBay forbids links: keep the visible text, drop the anchor.
         $html = (string)preg_replace('/<a\b[^>]*>(.*?)<\/a\s*>/is', '$1', $html);
         $html = (string)preg_replace('/<\/?a\b[^>]*>/i', '', $html);
@@ -85,5 +93,38 @@ class DescriptionSanitizer
         }
 
         return $html;
+    }
+
+    /**
+     * Turn an HTML description into plain text of at most $limit characters.
+     *
+     * Because eBay caps the per-item description at 4000 characters and needs no markup there,
+     * the text is cut at the last whole word and never in the middle of one.
+     *
+     * @param string $html
+     * @param int $limit
+     * @return string
+     */
+    public function toPlainText(string $html, int $limit): string
+    {
+        $html = $this->sanitize($html);
+        // Keep paragraph and line breaks as line breaks before the tags are removed.
+        $html = (string)preg_replace('/<\s*br\s*\/?>|<\/\s*(p|div|li|ul|ol|h[1-6]|tr|table)\s*>/i', "\n", $html);
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction -- no framework helper decodes entities
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = (string)preg_replace('/[ \t\x{00A0}]+/u', ' ', $text);
+        $text = (string)preg_replace('/ ?\R ?/u', "\n", $text);
+        $text = trim((string)preg_replace('/\n{3,}/', "\n\n", $text));
+
+        if (mb_strlen($text) <= $limit) {
+            return $text;
+        }
+
+        $head = mb_substr($text, 0, $limit);
+        $space = mb_strrpos($head, ' ');
+        $newline = mb_strrpos($head, "\n");
+        $cut = max((int)$space, (int)$newline);
+
+        return rtrim($cut > (int)($limit * 0.8) ? mb_substr($head, 0, $cut) : $head);
     }
 }

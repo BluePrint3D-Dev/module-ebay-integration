@@ -80,6 +80,41 @@ class DescriptionSanitizerTest extends TestCase
         $this->assertSame("<p>a</p>\n\n<p>b</p>", $out);
     }
 
+    public function testStripsPageBuilderClutterButKeepsTheText(): void
+    {
+        $html = '<div data-content-type="row" data-appearance="contained" data-element="main">'
+            . '<div class="pagebuilder-column" style="width:50%" data-pb-style="ABC123" id="x" role="main">'
+            . '<p data-element="content" aria-label="hi">A lovely <strong class="b">topper</strong></p></div></div>';
+
+        $this->assertSame(
+            '<div><div><p>A lovely <strong>topper</strong></p></div></div>',
+            $this->sanitizer->sanitize($html)
+        );
+    }
+
+    public function testPlainTextKeepsLineBreaksAndDecodesEntities(): void
+    {
+        $out = $this->sanitizer->toPlainText('<p>Tom &amp; Jerry</p><p>Second&nbsp;line<br>third</p>', 4000);
+        $this->assertSame("Tom & Jerry\nSecond line\nthird", $out);
+    }
+
+    public function testPlainTextIsCutAtAWholeWordWithinTheLimit(): void
+    {
+        $out = $this->sanitizer->toPlainText('<p>' . str_repeat('word ', 2000) . '</p>', 4000);
+
+        $this->assertLessThanOrEqual(4000, mb_strlen($out));
+        $this->assertStringEndsWith('word', $out);
+    }
+
+    public function testPlainTextOfPageBuilderMarkupHasNoTagsOrAttributes(): void
+    {
+        $html = '<div data-content-type="row" data-appearance="contained"><div data-element="inner">'
+            . '<h2>Stock Market Trader</h2><p>Made to order.</p></div></div>';
+        $out = $this->sanitizer->toPlainText($html, 4000);
+
+        $this->assertSame("Stock Market Trader\nMade to order.", $out);
+    }
+
     public function testCapsAtEbayLimit(): void
     {
         $out = $this->sanitizer->sanitize(str_repeat('a', 600000));

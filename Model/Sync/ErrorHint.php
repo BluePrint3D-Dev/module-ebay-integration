@@ -27,6 +27,9 @@ class ErrorHint
      * Pattern => advice. First match wins, so order from most to least specific.
      */
     private const HINTS = [
+        '/description/i'
+            => 'eBay rejected the description. The Magento product description may be empty or too long; '
+            . 'shorten it or tidy its formatting.',
         '/item specific|aspect/i'
             => 'eBay requires item specifics (such as Brand) for this category. Set a Default Brand under '
             . 'eBay Integration > Listing Defaults, or add the missing detail to the product.',
@@ -70,10 +73,29 @@ class ErrorHint
             return $message;
         }
 
+        $text = $this->readableText($message);
         foreach (self::HINTS as $pattern => $advice) {
-            if (preg_match($pattern, $message)) {
+            if (preg_match($pattern, $text)) {
                 return $message . ' | Hint: ' . $advice;
             }
+        }
+
+        return $message;
+    }
+
+    /**
+     * The human-readable part of an eBay error.
+     *
+     * Errors from eBay arrive as JSON, so matching the raw text would catch field names such as
+     * "category":"Request" and give the wrong advice. Use the "message" values when present.
+     *
+     * @param string $message
+     * @return string
+     */
+    private function readableText(string $message): string
+    {
+        if (preg_match_all('/"message"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"/', $message, $matches) && $matches[1]) {
+            return implode(' ', $matches[1]);
         }
 
         return $message;

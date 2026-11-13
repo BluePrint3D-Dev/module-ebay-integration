@@ -173,11 +173,33 @@ class PayloadBuilderTest extends TestCase
 
     public function testDescriptionIsSanitised(): void
     {
-        $item = $this->builder()->buildInventoryItem(
-            $this->product(['description' => '<p>Hi <a href="https://x.test">there</a></p><script>x()</script>']),
-            null
-        );
-        $this->assertSame('<p>Hi there</p>', $item['product']['description']);
+        $this->fullPolicies();
+        $product = $this->product([
+            'description' => '<p>Hi <a href="https://x.test">there</a></p><script>x()</script>',
+            'price' => 5,
+        ]);
+
+        $item = $this->builder()->buildInventoryItem($product, null);
+        $offer = $this->builder()->buildOffer($product, '183341');
+
+        // The item gets plain text; the listing buyers see keeps the cleaned-up HTML.
+        $this->assertSame('Hi there', $item['product']['description']);
+        $this->assertSame('<p>Hi there</p>', $offer['listingDescription']);
+    }
+
+    public function testItemDescriptionIsPlainTextWithinEbaysLimitButTheListingKeepsHtml(): void
+    {
+        $this->fullPolicies();
+        $long = '<div data-content-type="row"><p>' . str_repeat('Hand finished topper. ', 600) . '</p></div>';
+        $product = $this->product(['description' => $long, 'price' => 5]);
+
+        $item = $this->builder()->buildInventoryItem($product, null);
+        $offer = $this->builder()->buildOffer($product, '183341');
+
+        $this->assertLessThanOrEqual(4000, mb_strlen($item['product']['description']));
+        $this->assertStringNotContainsString('<', $item['product']['description']);
+        $this->assertStringContainsString('<p>', $offer['listingDescription']);
+        $this->assertStringNotContainsString('data-content-type', $offer['listingDescription']);
     }
 
     public function testDescriptionFallsBackToName(): void
