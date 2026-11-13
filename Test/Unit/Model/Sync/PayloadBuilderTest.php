@@ -128,6 +128,37 @@ class PayloadBuilderTest extends TestCase
         $this->assertTrue(mb_check_encoding($item['product']['title'], 'UTF-8'));
     }
 
+    public function testLongTitleStopsAtANaturalBreakNotMidWord(): void
+    {
+        $name = 'Personalised Stock Market Trader Cake Topper – Custom Name & Age – Includes 3 Fun Picks '
+            . '(Buy, Sell, Hold) – Shares Crypto Finance Birthday Decor Keepsake';
+
+        $this->assertSame(
+            'Personalised Stock Market Trader Cake Topper – Custom Name & Age',
+            $this->builder()->buildTitle($name)
+        );
+    }
+
+    public function testLongTitleWithoutSeparatorsStopsAtTheLastWord(): void
+    {
+        $name = str_repeat('Wonderful ', 12);
+        $title = $this->builder()->buildTitle($name);
+
+        $this->assertLessThanOrEqual(80, mb_strlen($title));
+        $this->assertSame('Wonderful', substr($title, -9));
+    }
+
+    public function testShortTitleLosesHtmlAndExtraWhitespaceOnly(): void
+    {
+        $this->assertSame('Cake Topper', $this->builder()->buildTitle("<i>Cake</i>  \n Topper"));
+    }
+
+    public function testTitleCutExactlyAtEightyKeepsTheWholeLastWord(): void
+    {
+        $name = str_repeat('a', 79) . ' bbb';
+        $this->assertSame(str_repeat('a', 79), $this->builder()->buildTitle($name));
+    }
+
     public function testTitleHasHtmlRemoved(): void
     {
         $item = $this->builder()->buildInventoryItem($this->product(['name' => '<b>Cake</b> Topper']), null);

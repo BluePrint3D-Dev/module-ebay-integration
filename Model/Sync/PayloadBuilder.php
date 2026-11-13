@@ -127,7 +127,7 @@ class PayloadBuilder
         $qty = max(0, (int)$this->stockRegistry->getStockItem($product->getId())->getQty());
 
         $productSection = [
-            'title' => mb_substr(trim(strip_tags((string)$product->getName())), 0, self::TITLE_MAX_LENGTH),
+            'title' => $this->buildTitle((string)$product->getName()),
             'description' => $this->formatDescription($product),
             'imageUrls' => $this->getImageUrls($product),
         ];
@@ -148,6 +148,45 @@ class PayloadBuilder
                 'shipToLocationAvailability' => ['quantity' => $qty]
             ]
         ];
+    }
+
+    /**
+     * Shorten a product name to eBay's title limit without cutting a word in half.
+     *
+     * Prefers to stop at a natural break (" - ", " | " or a comma) when that keeps at least half of
+     * the allowed length, otherwise at the last space.
+     *
+     * @param string $name
+     * @return string
+     */
+    public function buildTitle(string $name): string
+    {
+        $title = trim((string)preg_replace('/\s+/u', ' ', strip_tags($name)));
+        if (mb_strlen($title) <= self::TITLE_MAX_LENGTH) {
+            return $title;
+        }
+
+        $head = mb_substr($title, 0, self::TITLE_MAX_LENGTH);
+        $rest = mb_substr($title, self::TITLE_MAX_LENGTH, 1);
+        $minimum = (int)(self::TITLE_MAX_LENGTH / 2);
+
+        // The cut already falls on a word boundary.
+        if ($rest === ' ') {
+            return rtrim($head, " \t-–—|,:;(");
+        }
+
+        $cut = 0;
+        foreach ([' – ', ' — ', ' - ', ' | ', ', '] as $separator) {
+            $position = mb_strrpos($head, $separator);
+            if ($position !== false && $position > $cut) {
+                $cut = $position;
+            }
+        }
+        if ($cut < $minimum) {
+            $cut = (int)mb_strrpos($head, ' ');
+        }
+
+        return rtrim($cut > 0 ? mb_substr($head, 0, $cut) : $head, " \t-–—|,:;(");
     }
 
     /**
