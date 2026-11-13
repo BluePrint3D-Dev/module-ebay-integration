@@ -180,8 +180,10 @@ class AccountSync
 
         $options = [];
         foreach ($items as $item) {
-            if (!empty($item['merchantLocationKey']) && !empty($item['name'])) {
-                $options[] = ['value' => $item['merchantLocationKey'], 'label' => $item['name']];
+            if (!empty($item['merchantLocationKey'])) {
+                // eBay does not require a name on a location, so fall back to its key.
+                $label = !empty($item['name']) ? $item['name'] : $item['merchantLocationKey'];
+                $options[] = ['value' => $item['merchantLocationKey'], 'label' => $label];
             }
         }
 

@@ -1,0 +1,53 @@
+<?php
+/**
+ * Copyright (c) 2026 BluePrint3D Ltd. All rights reserved.
+ *
+ * Commercial Software License (EULA)
+ * This software is licensed, not sold. Unauthorized reproduction, distribution,
+ * reverse engineering, or sublicensing of this source code, modified or
+ * unmodified, without an active license agreement from BluePrint3D Ltd
+ * is strictly prohibited.
+ *
+ * @author    BluePrint3D Ltd <support@blueprint3d.dev>
+ * @copyright 2026 BluePrint3D Ltd (Company No. 13473806)
+ * @license   Commercial Proprietary EULA (See LICENSE.txt)
+ */
+
+/** @var \BluePrint3D\EbayIntegration\Block\Adminhtml\System\Config\CreateLocation $block */
+/** @var \Magento\Framework\Escaper $escaper */
+?>
+<div class="blueprint3d-ebay-location"
+     data-mage-init='<?= $escaper->escapeHtmlAttr(
+         '{"BluePrint3D_EbayIntegration/js/create-location": ' . $block->getInitConfig() . '}'
+     ) ?>'>
+    <button type="button" class="action-secondary" data-role="toggle">
+        <span><?= $escaper->escapeHtml(__('Create an inventory location on eBay')) ?></span>
+    </button>
+    <div data-role="form" style="display:none; margin-top:12px; max-width:420px;">
+        <p class="note">
+            <?= $escaper->escapeHtml(__(
+                'eBay needs one location before it will publish any listing. Buyers only see the general '
+                . 'area, not the street. Use the address your items are sent from.'
+            )) ?>
+        </p>
+        <p><label><?= $escaper->escapeHtml(__('Location key')) ?><br>
+            <input type="text" class="input-text" data-field="key" maxlength="36" value="default"></label></p>
+        <p><label><?= $escaper->escapeHtml(__('Location name')) ?><br>
+            <input type="text" class="input-text" data-field="name" maxlength="1000"></label></p>
+        <p><label><?= $escaper->escapeHtml(__('Address line 1')) ?><br>
+            <input type="text" class="input-text" data-field="address_line1" maxlength="128"></label></p>
+        <p><label><?= $escaper->escapeHtml(__('Address line 2 (optional)')) ?><br>
+            <input type="text" class="input-text" data-field="address_line2" maxlength="128"></label></p>
+        <p><label><?= $escaper->escapeHtml(__('Town / city')) ?><br>
+            <input type="text" class="input-text" data-field="city" maxlength="128"></label></p>
+        <p><label><?= $escaper->escapeHtml(__('County (optional)')) ?><br>
+            <input type="text" class="input-text" data-field="state" maxlength="128"></label></p>
+        <p><label><?= $escaper->escapeHtml(__('Postcode')) ?><br>
+            <input type="text" class="input-text" data-field="postcode" maxlength="16"></label></p>
+        <p><label><?= $escaper->escapeHtml(__('Country code')) ?><br>
+            <input type="text" class="input-text" data-field="country" maxlength="2" value="GB"></label></p>
+        <p><button type="button" class="action-primary" data-role="submit">
+            <span><?= $escaper->escapeHtml(__('Create location')) ?></span></button></p>
+        <p class="note" data-role="message" style="display:none;"></p>
+    </div>
+</div>

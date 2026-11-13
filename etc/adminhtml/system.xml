@@ -59,6 +59,11 @@
                     <frontend_model>BluePrint3D\EbayIntegration\Block\Adminhtml\System\Config\SyncButton</frontend_model>
                     <comment>Fetches your Payment/Fulfillment/Return Policies and Inventory Locations from eBay, so you can pick which one to use below. eBay requires all four to exist and be opted into Business Policies before any offer can publish.</comment>
                 </field>
+                <field id="create_location" translate="label comment" type="button" sortOrder="6" showInDefault="1" showInWebsite="0" showInStore="0">
+                    <label>Inventory Location</label>
+                    <frontend_model>BluePrint3D\EbayIntegration\Block\Adminhtml\System\Config\CreateLocation</frontend_model>
+                    <comment>A new eBay seller account has no inventory location. Create one here, then pick it in the Inventory Location list below.</comment>
+                </field>
                 <field id="payment_policy_id" translate="label" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Payment Policy</label>
                     <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\PaymentPolicy</source_model>
