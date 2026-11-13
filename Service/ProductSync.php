@@ -88,6 +88,11 @@ class ProductSync
     protected $errorHint;
 
     /**
+     * @var RequiredAspects
+     */
+    protected $requiredAspects;
+
+    /**
      * ProductSync constructor.
      *
      * @param EbayClient $ebayClient
@@ -100,6 +105,7 @@ class ProductSync
      * @param StockRegistryInterface $stockRegistry
      * @param Json $json
      * @param ErrorHint $errorHint
+     * @param RequiredAspects $requiredAspects
      */
     public function __construct(
         EbayClient $ebayClient,
@@ -111,7 +117,8 @@ class ProductSync
         InventoryPayloadBuilder $inventoryPayloadBuilder,
         StockRegistryInterface $stockRegistry,
         Json $json,
-        ErrorHint $errorHint
+        ErrorHint $errorHint,
+        RequiredAspects $requiredAspects
     ) {
         $this->ebayClient = $ebayClient;
         $this->scopeConfig = $scopeConfig;
@@ -123,6 +130,7 @@ class ProductSync
         $this->stockRegistry = $stockRegistry;
         $this->json = $json;
         $this->errorHint = $errorHint;
+        $this->requiredAspects = $requiredAspects;
     }
 
     /**
@@ -150,7 +158,8 @@ class ProductSync
 
             return $this->syncAsSingleOffer($product, $categoryId);
         } catch (\Exception $e) {
-            $message = $this->errorHint->explain($e->getMessage());
+            $message = $this->errorHint->explain($e->getMessage())
+                . $this->requiredAspects->describeIfMissing($e->getMessage(), $categoryId);
             $this->logger->error("EBAY SYNC FAILED: " . $message);
             throw new LocalizedException(__('EBAY SYNC FAILED: %1', $message));
         }
@@ -229,7 +238,7 @@ class ProductSync
             'description' => $prototypeInventoryItem['product']['description'],
             'imageUrls' => $prototypeInventoryItem['product']['imageUrls'],
             'brand' => $prototypeInventoryItem['product']['brand'] ?? null,
-            'personalization' => $personalization,
+            'aspects' => $prototypeInventoryItem['product']['aspects'] ?? [],
         ];
         $sharedOfferFields = [
             'marketplaceId' => $prototypeOffer['marketplaceId'],

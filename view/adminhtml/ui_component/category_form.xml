@@ -38,5 +38,19 @@
                 </validation>
             </settings>
         </field>
+
+        <field name="ebay_item_specifics" formElement="textarea" sortOrder="20">
+            <argument name="data" xsi:type="array">
+                <item name="config" xsi:type="array">
+                    <item name="source" xsi:type="string">category</item>
+                </item>
+            </argument>
+            <settings>
+                <dataType>text</dataType>
+                <label translate="true">eBay Item Specifics</label>
+                <dataScope>ebay_item_specifics</dataScope>
+                <notice translate="true">The details eBay requires for this category, one per line as Name=Value (several values: Name=Value1|Value2). For Cake Toppers: Type=Cake Topper</notice>
+            </settings>
+        </field>
     </fieldset>
 </form>

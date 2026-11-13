@@ -80,6 +80,10 @@
                     <label>Inventory Location</label>
                     <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\InventoryLocation</source_model>
                 </field>
+                <field id="default_item_specifics" translate="label comment" type="textarea" sortOrder="60" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Default Item Specifics</label>
+                    <comment>Item specifics sent with every product, one per line as Name=Value (several values: Name=Value1|Value2). A category's own eBay Item Specifics take priority over these.</comment>
+                </field>
                 <field id="default_brand" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Default Brand</label>
                     <comment>Sent as the eBay "Brand" item specific when a product has no brand or manufacturer of its own. Most eBay categories require a Brand; use "Unbranded" if you make your own goods.</comment>

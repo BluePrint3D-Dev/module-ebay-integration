@@ -15,6 +15,7 @@
 namespace BluePrint3D\EbayIntegration\Test\Unit\Model\Sync;
 
 use BluePrint3D\EbayIntegration\Model\Sync\DescriptionSanitizer;
+use BluePrint3D\EbayIntegration\Model\Sync\ItemSpecifics;
 use BluePrint3D\EbayIntegration\Model\Sync\PayloadBuilder;
 use Magento\Catalog\Api\CategoryRepositoryInterface;
 use Magento\Catalog\Model\Product;
@@ -34,6 +35,11 @@ class PayloadBuilderTest extends TestCase
      * @var array Config values returned by the stubbed ScopeConfig, keyed by path.
      */
     private array $config = [];
+
+    /**
+     * @var array Category id => data (ebay_category_id, ebay_item_specifics) the stubbed repository returns.
+     */
+    private array $categories = [];
 
     /**
      * @var float Quantity the stubbed stock item reports.
@@ -58,13 +64,19 @@ class PayloadBuilderTest extends TestCase
         $this->mediaConfig = $this->createMock(MediaConfig::class);
         $this->mediaConfig->method('getMediaUrl')->willReturnCallback(fn ($f) => 'https://m.test/media' . $f);
 
+        $categories = $this->createStub(CategoryRepositoryInterface::class);
+        $categories->method('get')->willReturnCallback(
+            fn ($id) => new DataObject($this->categories[$id] ?? [])
+        );
+
         return new PayloadBuilder(
             $stock,
-            $this->createMock(CategoryRepositoryInterface::class),
+            $categories,
             $scope,
             $this->mediaConfig,
             $this->createMock(LoggerInterface::class),
-            new DescriptionSanitizer()
+            new DescriptionSanitizer(),
+            new ItemSpecifics()
         );
     }
 
@@ -73,7 +85,9 @@ class PayloadBuilderTest extends TestCase
         // Only the methods that reach into Magento's registry/object-manager are stubbed; the magic
         // getters (getName, getDescription, ...) run for real over setData().
         $product = $this->getMockBuilder(Product::class)->disableOriginalConstructor()
-            ->onlyMethods(['getMediaGalleryImages', 'getFinalPrice', 'getPrice', 'getSku'])->getMock();
+            ->onlyMethods(['getMediaGalleryImages', 'getFinalPrice', 'getPrice', 'getSku', 'getCategoryIds'])
+            ->getMock();
+        $product->method('getCategoryIds')->willReturnCallback(fn () => (array)$product->getData('category_ids'));
         $product->method('getMediaGalleryImages')->willReturn(null);
         $product->method('getSku')->willReturnCallback(fn () => $product->getData('sku'));
         $product->method('getFinalPrice')->willReturnCallback(fn () => (float)$product->getData('price'));
@@ -241,8 +255,9 @@ class PayloadBuilderTest extends TestCase
         $gallery->method('getItems')->willReturn($images);
 
         $product = $this->getMockBuilder(Product::class)->disableOriginalConstructor()
-            ->onlyMethods(['getMediaGalleryImages'])->getMock();
+            ->onlyMethods(['getMediaGalleryImages', 'getCategoryIds'])->getMock();
         $product->method('getMediaGalleryImages')->willReturn($gallery);
+        $product->method('getCategoryIds')->willReturn([]);
         $product->setData('id', 1);
         $product->setData('name', 'N');
 
@@ -251,6 +266,50 @@ class PayloadBuilderTest extends TestCase
         $this->assertCount(24, $item['product']['imageUrls']);
         $this->assertSame('https://m.test/media/img1.jpg', $item['product']['imageUrls'][0]);
         $this->assertSame('https://m.test/media/img24.jpg', $item['product']['imageUrls'][23]);
+    }
+
+    public function testCategoryItemSpecificsAreSentAsAspects(): void
+    {
+        $this->categories = [
+            9 => ['ebay_category_id' => '183341', 'ebay_item_specifics' => "Type=Cake Topper\nPersonalise=Yes"],
+        ];
+        $item = $this->builder()->buildInventoryItem($this->product(['category_ids' => [9]]), null);
+
+        $this->assertSame(['Type' => ['Cake Topper'], 'Personalise' => ['Yes']], $item['product']['aspects']);
+    }
+
+    public function testCategorySpecificsOverrideTheStoreDefaultsAndPersonalizationIsAdded(): void
+    {
+        $this->config['ebay_integration/listing_defaults/default_item_specifics'] = "Type=Other\nMaterial=Acrylic";
+        $this->categories = [9 => ['ebay_category_id' => '183341', 'ebay_item_specifics' => 'Type=Cake Topper']];
+        $item = $this->builder()->buildInventoryItem($this->product(['category_ids' => [9]]), 'Name; Age');
+
+        $this->assertSame(
+            [
+                'Type' => ['Cake Topper'],
+                'Material' => ['Acrylic'],
+                'Personalization Instructions' => ['Name; Age'],
+            ],
+            $item['product']['aspects']
+        );
+    }
+
+    public function testStoreDefaultsApplyWhenTheCategoryHasNoSpecifics(): void
+    {
+        $this->config['ebay_integration/listing_defaults/default_item_specifics'] = 'Material=Acrylic';
+        $this->categories = [9 => ['ebay_category_id' => '183341']];
+
+        $this->assertSame(
+            ['Material' => ['Acrylic']],
+            $this->builder()->getItemSpecifics($this->product(['category_ids' => [9]]))
+        );
+    }
+
+    public function testCategoryIdComesFromTheFirstMappedCategory(): void
+    {
+        $this->categories = [3 => ['ebay_category_id' => ' '], 9 => ['ebay_category_id' => '183341']];
+        $this->assertSame('183341', $this->builder()->getEbayCategoryId($this->product(['category_ids' => [3, 9]])));
+        $this->assertNull($this->builder()->getEbayCategoryId($this->product(['category_ids' => [3]])));
     }
 
     public function testNoGalleryMeansNoImages(): void

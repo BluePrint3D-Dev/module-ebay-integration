@@ -100,6 +100,11 @@ class PayloadBuilder
     protected $descriptionSanitizer;
 
     /**
+     * @var ItemSpecifics
+     */
+    protected $itemSpecifics;
+
+    /**
      * PayloadBuilder constructor.
      *
      * @param StockRegistryInterface $stockRegistry
@@ -108,6 +113,7 @@ class PayloadBuilder
      * @param MediaConfig $mediaConfig
      * @param LoggerInterface $logger
      * @param DescriptionSanitizer $descriptionSanitizer
+     * @param ItemSpecifics $itemSpecifics
      */
     public function __construct(
         StockRegistryInterface $stockRegistry,
@@ -115,7 +121,8 @@ class PayloadBuilder
         ScopeConfigInterface $scopeConfig,
         MediaConfig $mediaConfig,
         LoggerInterface $logger,
-        DescriptionSanitizer $descriptionSanitizer
+        DescriptionSanitizer $descriptionSanitizer,
+        ItemSpecifics $itemSpecifics
     ) {
         $this->stockRegistry = $stockRegistry;
         $this->categoryRepository = $categoryRepository;
@@ -123,6 +130,7 @@ class PayloadBuilder
         $this->mediaConfig = $mediaConfig;
         $this->logger = $logger;
         $this->descriptionSanitizer = $descriptionSanitizer;
+        $this->itemSpecifics = $itemSpecifics;
     }
 
     /**
@@ -149,8 +157,12 @@ class PayloadBuilder
             $productSection['brand'] = $brand;
         }
 
+        $aspects = $this->getItemSpecifics($product);
         if ($personalizationInstructions !== null && $personalizationInstructions !== '') {
-            $productSection['aspects'] = ['Personalization Instructions' => [$personalizationInstructions]];
+            $aspects['Personalization Instructions'] = [$personalizationInstructions];
+        }
+        if ($aspects) {
+            $productSection['aspects'] = $aspects;
         }
 
         return [
@@ -295,13 +307,49 @@ class PayloadBuilder
      */
     public function getEbayCategoryId(Product $product): ?string
     {
+        $category = $this->getMappedCategory($product);
+
+        return $category ? trim((string)$category->getData('ebay_category_id')) : null;
+    }
+
+    /**
+     * Item specifics for a product: the store-wide defaults, overridden by its mapped category's own.
+     *
+     * A listing missing any specific its category requires is rejected by eBay (Type for Cake
+     * Toppers, for example), and the required ones differ per category, so they are set on it.
+     *
+     * @param Product $product
+     * @return array Name => [values]
+     */
+    public function getItemSpecifics(Product $product): array
+    {
+        $aspects = $this->itemSpecifics->parse(
+            (string)$this->scopeConfig->getValue('ebay_integration/listing_defaults/default_item_specifics')
+        );
+
+        $category = $this->getMappedCategory($product);
+        if ($category) {
+            $aspects = $this->itemSpecifics->parse((string)$category->getData('ebay_item_specifics')) + $aspects;
+        }
+
+        return $aspects;
+    }
+
+    /**
+     * The first of the product's categories that has an eBay category ID.
+     *
+     * @param Product $product
+     * @return \Magento\Catalog\Api\Data\CategoryInterface|null
+     */
+    private function getMappedCategory(Product $product)
+    {
         foreach ($product->getCategoryIds() as $categoryId) {
             $category = $this->categoryRepository->get($categoryId);
-            $ebayCategoryId = trim((string)$category->getData('ebay_category_id'));
-            if ($ebayCategoryId !== '') {
-                return $ebayCategoryId;
+            if (trim((string)$category->getData('ebay_category_id')) !== '') {
+                return $category;
             }
         }
+
         return null;
     }
 

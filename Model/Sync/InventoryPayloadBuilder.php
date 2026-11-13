@@ -39,7 +39,7 @@ class InventoryPayloadBuilder
      * @param int $qty
      * @param string $currency
      * @param array $sharedInventoryItemFields ['condition', 'title', 'description', 'imageUrls',
-     *     'brand' (optional), 'personalization' (optional)]
+     *     'brand' (optional), 'aspects' (optional: item specifics shared by every variant)]
      * @param array $sharedOfferFields ['marketplaceId', 'categoryId', 'listingDescription', 'listingPolicies',
      *     'merchantLocationKey']
      * @return array|null Null when there are no priced dropdowns to sync.
@@ -82,10 +82,9 @@ class InventoryPayloadBuilder
                 $aspects[$entry['title']] = [$entry['value']['label']];
             }
 
-            // Options that don't change the price travel as one Personalization instruction on every variant.
-            if (!empty($sharedInventoryItemFields['personalization'])) {
-                $aspects['Personalization Instructions'] = [$sharedInventoryItemFields['personalization']];
-            }
+            // Item specifics and the Personalization instruction are the same on every variant; the
+            // variation's own aspects win if a name clashes.
+            $aspects = $aspects + (array)($sharedInventoryItemFields['aspects'] ?? []);
 
             $variantProduct = [
                 'title' => $sharedInventoryItemFields['title'],

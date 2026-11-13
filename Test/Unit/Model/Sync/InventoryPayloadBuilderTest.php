@@ -110,21 +110,23 @@ class InventoryPayloadBuilderTest extends TestCase
         }
     }
 
-    public function testPersonalizationIsCarriedOnEveryVariantWhenPresent(): void
+    public function testSharedAspectsAreCarriedOnEveryVariantAndTheVariationWinsAClash(): void
     {
         $dropdowns = [[
             'title' => 'Size',
             'values' => [['label' => 'S', 'price' => 0.0], ['label' => 'L', 'price' => 1.0]],
         ]];
 
-        $with = $this->build($dropdowns, ['personalization' => 'Gift Message (optional)']);
+        $shared = ['Personalization Instructions' => ['Gift Message (optional)'], 'Type' => ['Cake Topper']];
+        $with = $this->build($dropdowns, ['aspects' => $shared]);
         foreach ($with['variants'] as $variant) {
             $aspects = $variant['inventoryItem']['product']['aspects'];
             $this->assertSame(['Gift Message (optional)'], $aspects['Personalization Instructions']);
+            $this->assertSame(['Cake Topper'], $aspects['Type']);
             $this->assertArrayHasKey('Size', $aspects);
         }
 
-        $without = $this->build($dropdowns, ['personalization' => null]);
+        $without = $this->build($dropdowns, ['aspects' => []]);
         $this->assertArrayNotHasKey(
             'Personalization Instructions',
             $without['variants'][0]['inventoryItem']['product']['aspects']
