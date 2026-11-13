@@ -1,0 +1,223 @@
+<?php
+/**
+ * Copyright (c) 2026 BluePrint3D Ltd. All rights reserved.
+ *
+ * Commercial Software License (EULA)
+ * This software is licensed, not sold. Unauthorized reproduction, distribution,
+ * reverse engineering, or sublicensing of this source code, modified or
+ * unmodified, without an active license agreement from BluePrint3D Ltd
+ * is strictly prohibited.
+ *
+ * @author    BluePrint3D Ltd <support@blueprint3d.dev>
+ * @copyright 2026 BluePrint3D Ltd (Company No. 13473806)
+ * @license   Commercial Proprietary EULA (See LICENSE.txt)
+ */
+namespace BluePrint3D\EbayIntegration\Test\Unit\Service;
+
+use BluePrint3D\EbayIntegration\Service\EbayCustomOptionManager;
+use Magento\Catalog\Model\Product;
+use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Adapter\AdapterInterface;
+use Magento\Framework\Exception\LocalizedException;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+
+class EbayCustomOptionManagerTest extends TestCase
+{
+    /**
+     * @var string Unsupported-options handling mode the stubbed config returns.
+     */
+    private string $mode = 'lenient';
+
+    private function manager(bool $variationsAvailable = false): EbayCustomOptionManager
+    {
+        $scope = $this->createMock(ScopeConfigInterface::class);
+        $scope->method('getValue')->willReturnCallback(fn () => $this->mode);
+
+        $connection = $this->createMock(AdapterInterface::class);
+        $connection->method('getTableName')->willReturnArgument(0);
+        $connection->method('isTableExists')->willReturn(false);
+        $resource = $this->createMock(ResourceConnection::class);
+        $resource->method('getConnection')->willReturn($connection);
+
+        $manager = $this->getMockBuilder(EbayCustomOptionManager::class)
+            ->setConstructorArgs([$scope, $this->createMock(LoggerInterface::class), $resource])
+            ->onlyMethods(['isVariationSyncAvailable'])
+            ->getMock();
+        $manager->method('isVariationSyncAvailable')->willReturn($variationsAvailable);
+
+        return $manager;
+    }
+
+    /**
+     * A stand-in for a native product custom option. Real options expose getPrice($convert) and
+     * getValues() as declared methods, which DataObject's magic getters cannot mimic.
+     */
+    private function option(string $type, string $title, bool $required, array $values = []): object
+    {
+        $valueObjects = array_map(
+            fn ($v) => new class ($v[0], (float)$v[1]) {
+                public function __construct(private string $title, private float $price)
+                {
+                }
+
+                public function getTitle(): string
+                {
+                    return $this->title;
+                }
+
+                public function getPrice($convertToCurrentStore = false): float
+                {
+                    return $this->price;
+                }
+            },
+            $values
+        );
+
+        return new class ($type, $title, $required, $valueObjects) {
+            public function __construct(
+                private string $type,
+                private string $title,
+                private bool $required,
+                private array $values
+            ) {
+            }
+
+            public function getType(): string
+            {
+                return $this->type;
+            }
+
+            public function getTitle(): string
+            {
+                return $this->title;
+            }
+
+            public function getIsRequire(): bool
+            {
+                return $this->required;
+            }
+
+            public function getValues(): array
+            {
+                return $this->values;
+            }
+        };
+    }
+
+    private function product(array $options): Product
+    {
+        $product = $this->createMock(Product::class);
+        $product->method('getOptions')->willReturn($options);
+        $product->method('getId')->willReturn(1);
+
+        return $product;
+    }
+
+    public function testFreeTierNeverOffersVariations(): void
+    {
+        $manager = new EbayCustomOptionManager(
+            $this->createMock(ScopeConfigInterface::class),
+            $this->createMock(LoggerInterface::class),
+            $this->createMock(ResourceConnection::class)
+        );
+        $this->assertFalse($manager->isVariationSyncAvailable());
+    }
+
+    public function testNoOptionsMeansNoInstructions(): void
+    {
+        $this->assertNull($this->manager()->extractPersonalizationInstructions($this->product([])));
+    }
+
+    public function testFieldsAndDropdownsAreSummarised(): void
+    {
+        $product = $this->product([
+            $this->option('field', 'Name', true),
+            $this->option('drop_down', 'Colour', false, [['Red', 0], ['Blue', 0]]),
+        ]);
+
+        $this->assertSame(
+            'Name; Colour (Red/Blue) (optional)',
+            $this->manager()->extractPersonalizationInstructions($product)
+        );
+    }
+
+    public function testUnsupportedTypesAreIgnored(): void
+    {
+        $product = $this->product([$this->option('file', 'Upload', false)]);
+        $this->assertNull($this->manager()->extractPersonalizationInstructions($product));
+    }
+
+    public function testPricedDropdownStaysInInstructionsOnFreeTier(): void
+    {
+        $product = $this->product([$this->option('drop_down', 'Size', true, [['S', 0], ['L', 2.0]])]);
+
+        $this->assertSame('Size (S/L)', $this->manager(false)->extractPersonalizationInstructions($product));
+        $this->assertSame([], $this->manager(false)->extractPricedDropdowns($product));
+    }
+
+    public function testPricedDropdownMovesToVariationsOnPro(): void
+    {
+        $product = $this->product([
+            $this->option('drop_down', 'Size', true, [['S', 0], ['L', 2.0]]),
+            $this->option('field', 'Name', true),
+        ]);
+        $manager = $this->manager(true);
+
+        $this->assertSame('Name', $manager->extractPersonalizationInstructions($product));
+        $this->assertSame(
+            [['title' => 'Size', 'values' => [['label' => 'S', 'price' => 0.0], ['label' => 'L', 'price' => 2.0]]]],
+            $manager->extractPricedDropdowns($product)
+        );
+    }
+
+    public function testDropdownWithNoPriceIsNotAVariation(): void
+    {
+        $product = $this->product([$this->option('drop_down', 'Colour', true, [['Red', 0], ['Blue', 0]])]);
+        $this->assertSame([], $this->manager(true)->extractPricedDropdowns($product));
+    }
+
+    public function testThirdPricedDropdownIsDroppedInLenientMode(): void
+    {
+        $dd = fn ($t) => $this->option('drop_down', $t, true, [['a', 0], ['b', 1.0]]);
+        $result = $this->manager(true)->extractPricedDropdowns($this->product([$dd('One'), $dd('Two'), $dd('Three')]));
+
+        $this->assertCount(2, $result);
+    }
+
+    public function testThirdPricedDropdownThrowsInStrictMode(): void
+    {
+        $this->mode = 'strict';
+        $dd = fn ($t) => $this->option('drop_down', $t, true, [['a', 0], ['b', 1.0]]);
+
+        $this->expectException(LocalizedException::class);
+        $this->manager(true)->extractPricedDropdowns($this->product([$dd('One'), $dd('Two'), $dd('Three')]));
+    }
+
+    public function testDuplicateValueLabelsGetUniqueSuffixes(): void
+    {
+        $product = $this->product([$this->option('drop_down', 'Size', true, [['Big', 0], ['Big', 1.0]])]);
+        $labels = array_column($this->manager(true)->extractPricedDropdowns($product)[0]['values'], 'label');
+
+        $this->assertSame(['Big', 'Big (2)'], $labels);
+    }
+
+    public function testInstructionsOverLimitAreTruncatedWithEllipsisInLenientMode(): void
+    {
+        $product = $this->product([$this->option('field', str_repeat('£', 300), true)]);
+        $out = $this->manager()->extractPersonalizationInstructions($product);
+
+        $this->assertSame(250, mb_strlen($out));
+        $this->assertStringEndsWith('…', $out);
+    }
+
+    public function testInstructionsOverLimitThrowInStrictMode(): void
+    {
+        $this->mode = 'strict';
+        $product = $this->product([$this->option('field', str_repeat('a', 300), true)]);
+
+        $this->expectException(LocalizedException::class);
+        $this->manager()->extractPersonalizationInstructions($product);
+    }
+}

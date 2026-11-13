@@ -1,0 +1,123 @@
+<?php
+/**
+ * Copyright (c) 2026 BluePrint3D Ltd. All rights reserved.
+ *
+ * Commercial Software License (EULA)
+ * This software is licensed, not sold. Unauthorized reproduction, distribution,
+ * reverse engineering, or sublicensing of this source code, modified or
+ * unmodified, without an active license agreement from BluePrint3D Ltd
+ * is strictly prohibited.
+ *
+ * @author    BluePrint3D Ltd <support@blueprint3d.dev>
+ * @copyright 2026 BluePrint3D Ltd (Company No. 13473806)
+ * @license   Commercial Proprietary EULA (See LICENSE.txt)
+ */
+namespace BluePrint3D\EbayIntegration\Test\Unit\Model\Sync;
+
+use BluePrint3D\EbayIntegration\Model\Sync\InventoryPayloadBuilder;
+use Magento\Catalog\Model\Product;
+use PHPUnit\Framework\TestCase;
+
+class InventoryPayloadBuilderTest extends TestCase
+{
+    /** @var InventoryPayloadBuilder */
+    private InventoryPayloadBuilder $builder;
+
+    protected function setUp(): void
+    {
+        $this->builder = new InventoryPayloadBuilder();
+    }
+
+    private function product(string $sku = 'TOP-1'): Product
+    {
+        $product = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()->onlyMethods(['getSku'])->getMock();
+        $product->method('getSku')->willReturn($sku);
+
+        return $product;
+    }
+
+    private function build(array $dropdowns, array $sharedItem = []): ?array
+    {
+        return $this->builder->build(
+            $this->product(),
+            $dropdowns,
+            10.0,
+            5,
+            'GBP',
+            $sharedItem + ['condition' => 'NEW', 'title' => 'T', 'description' => 'D', 'imageUrls' => ['u']],
+            [
+                'marketplaceId' => 'EBAY_GB',
+                'categoryId' => '35',
+                'listingDescription' => 'D',
+                'listingPolicies' => ['paymentPolicyId' => '1', 'fulfillmentPolicyId' => '2', 'returnPolicyId' => '3'],
+                'merchantLocationKey' => 'LOC',
+            ]
+        );
+    }
+
+    public function testNoPricedDropdownsMeansNothingToBuild(): void
+    {
+        $this->assertNull($this->build([]));
+    }
+
+    public function testOneDropdownMakesOneVariantPerValueWithPriceDelta(): void
+    {
+        $result = $this->build([
+            ['title' => 'Size', 'values' => [['label' => 'S', 'price' => 0.0], ['label' => 'L', 'price' => 2.5]]],
+        ]);
+
+        $this->assertSame('TOP-1', $result['groupKey']);
+        $this->assertSame(['TOP-1-V1', 'TOP-1-V2'], $result['group']['variantSKUs']);
+        $this->assertSame('10.00', $result['variants'][0]['offer']['pricingSummary']['price']['value']);
+        $this->assertSame('12.50', $result['variants'][1]['offer']['pricingSummary']['price']['value']);
+        $this->assertSame(['Size' => ['L']], $result['variants'][1]['inventoryItem']['product']['aspects']);
+    }
+
+    public function testTwoDropdownsMakeTheCartesianProductAndSumDeltas(): void
+    {
+        $result = $this->build([
+            ['title' => 'Size', 'values' => [['label' => 'S', 'price' => 0.0], ['label' => 'L', 'price' => 2.0]]],
+            [
+                'title' => 'Colour',
+                'values' => [['label' => 'Red', 'price' => 1.0], ['label' => 'Blue', 'price' => 0.0]],
+            ],
+        ]);
+
+        $this->assertCount(4, $result['variants']);
+        $prices = array_map(fn ($v) => $v['offer']['pricingSummary']['price']['value'], $result['variants']);
+        sort($prices);
+        $this->assertSame(['10.00', '11.00', '12.00', '13.00'], $prices);
+        $this->assertSame(
+            [['name' => 'Size', 'values' => ['S', 'L']], ['name' => 'Colour', 'values' => ['Red', 'Blue']]],
+            $result['group']['variesBy']['specifications']
+        );
+    }
+
+    public function testEveryVariantCarriesQuantityCurrencyAndSharedOfferFields(): void
+    {
+        $result = $this->build([
+            ['title' => 'Size', 'values' => [['label' => 'S', 'price' => 0.0], ['label' => 'L', 'price' => 1.0]]],
+        ]);
+
+        foreach ($result['variants'] as $variant) {
+            $this->assertSame(5, $variant['offer']['availableQuantity']);
+            $this->assertSame(5, $variant['inventoryItem']['availability']['shipToLocationAvailability']['quantity']);
+            $this->assertSame('GBP', $variant['offer']['pricingSummary']['price']['currency']);
+            $this->assertSame('35', $variant['offer']['categoryId']);
+            $this->assertSame('LOC', $variant['offer']['merchantLocationKey']);
+            $this->assertSame($variant['sku'], $variant['offer']['sku']);
+        }
+    }
+
+    public function testBrandIsCarriedToVariantsOnlyWhenPresent(): void
+    {
+        $dropdowns = [['title' => 'Size', 'values' => [['label' => 'S', 'price' => 1.0]]]];
+
+        $with = $this->build($dropdowns, ['brand' => 'Five Wishes']);
+        $this->assertSame('Five Wishes', $with['variants'][0]['inventoryItem']['product']['brand']);
+
+        $without = $this->build($dropdowns, ['brand' => null]);
+        $this->assertArrayNotHasKey('brand', $without['variants'][0]['inventoryItem']['product']);
+    }
+}

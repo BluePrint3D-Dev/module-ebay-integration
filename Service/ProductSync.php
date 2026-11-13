@@ -22,6 +22,7 @@ use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Serialize\Serializer\Json;
 use Psr\Log\LoggerInterface;
 use BluePrint3D\EbayIntegration\Model\Sync\PayloadBuilder;
+use BluePrint3D\EbayIntegration\Model\Sync\ErrorHint;
 use BluePrint3D\EbayIntegration\Model\Sync\InventoryPayloadBuilder;
 
 /**
@@ -82,6 +83,11 @@ class ProductSync
     protected $json;
 
     /**
+     * @var ErrorHint
+     */
+    protected $errorHint;
+
+    /**
      * ProductSync constructor.
      *
      * @param EbayClient $ebayClient
@@ -93,6 +99,7 @@ class ProductSync
      * @param InventoryPayloadBuilder $inventoryPayloadBuilder
      * @param StockRegistryInterface $stockRegistry
      * @param Json $json
+     * @param ErrorHint $errorHint
      */
     public function __construct(
         EbayClient $ebayClient,
@@ -103,7 +110,8 @@ class ProductSync
         PayloadBuilder $payloadBuilder,
         InventoryPayloadBuilder $inventoryPayloadBuilder,
         StockRegistryInterface $stockRegistry,
-        Json $json
+        Json $json,
+        ErrorHint $errorHint
     ) {
         $this->ebayClient = $ebayClient;
         $this->scopeConfig = $scopeConfig;
@@ -114,6 +122,7 @@ class ProductSync
         $this->inventoryPayloadBuilder = $inventoryPayloadBuilder;
         $this->stockRegistry = $stockRegistry;
         $this->json = $json;
+        $this->errorHint = $errorHint;
     }
 
     /**
@@ -141,8 +150,9 @@ class ProductSync
 
             return $this->syncAsSingleOffer($product, $categoryId);
         } catch (\Exception $e) {
-            $this->logger->error("EBAY SYNC FAILED: " . $e->getMessage());
-            throw new LocalizedException(__('EBAY SYNC FAILED: %1', $e->getMessage()));
+            $message = $this->errorHint->explain($e->getMessage());
+            $this->logger->error("EBAY SYNC FAILED: " . $message);
+            throw new LocalizedException(__('EBAY SYNC FAILED: %1', $message));
         }
     }
 
@@ -190,8 +200,9 @@ class ProductSync
     }
 
     /**
-     * Sync a product that has Pro-gated priced dropdowns as an eBay multi-variation
-     * listing (Inventory Item Group), generating one synthetic SKU per combination.
+     * Sync a product that has Pro-gated priced dropdowns as an eBay multi-variation listing.
+     *
+     * Uses an Inventory Item Group, generating one synthetic SKU per combination.
      *
      * @param Product $product
      * @param string $categoryId
@@ -216,6 +227,7 @@ class ProductSync
             'title' => $prototypeInventoryItem['product']['title'],
             'description' => $prototypeInventoryItem['product']['description'],
             'imageUrls' => $prototypeInventoryItem['product']['imageUrls'],
+            'brand' => $prototypeInventoryItem['product']['brand'] ?? null,
         ];
         $sharedOfferFields = [
             'marketplaceId' => $prototypeOffer['marketplaceId'],
@@ -317,7 +329,11 @@ class ProductSync
     ): ?string {
         if ($knownOfferId) {
             try {
-                $this->ebayClient->request('sell/inventory/v1/offer/' . rawurlencode($knownOfferId), 'PUT', $offerPayload);
+                $this->ebayClient->request(
+                    'sell/inventory/v1/offer/' . rawurlencode($knownOfferId),
+                    'PUT',
+                    $offerPayload
+                );
                 return $knownOfferId;
             } catch (\Exception $e) {
                 if (!$this->isNotFoundError($e)) {
@@ -340,8 +356,9 @@ class ProductSync
     }
 
     /**
-     * Look up an existing offer for a SKU/marketplace pair, in case our local
-     * ebay_offer_id attribute is missing or stale.
+     * Look up an existing offer for a SKU/marketplace pair.
+     *
+     * Used in case our local ebay_offer_id attribute is missing or stale.
      *
      * @param string $sku
      * @param string $marketplaceId

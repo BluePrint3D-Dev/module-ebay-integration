@@ -113,7 +113,7 @@ class EbayClient
     /**
      * Send a standard REST request to eBay's Sell APIs.
      *
-     * @param string $endpoint Path relative to the environment's API base, e.g. "sell/inventory/v1/inventory_item/{sku}"
+     * @param string $endpoint Path relative to the API base, e.g. "sell/inventory/v1/inventory_item/{sku}"
      * @param string $method
      * @param array $params
      * @param bool $isRetry

@@ -38,9 +38,9 @@ class PayloadBuilder
     private const TITLE_MAX_LENGTH = 80;
 
     /**
-     * eBay accepts at most 12 image URLs per inventory item.
+     * eBay accepts at most 24 image URLs per inventory item.
      */
-    private const MAX_IMAGES = 12;
+    private const MAX_IMAGES = 24;
 
     /**
      * Currency per marketplace ID - covers the marketplaces BluePrint3D actually sells
@@ -83,6 +83,11 @@ class PayloadBuilder
     protected $logger;
 
     /**
+     * @var DescriptionSanitizer
+     */
+    protected $descriptionSanitizer;
+
+    /**
      * PayloadBuilder constructor.
      *
      * @param StockRegistryInterface $stockRegistry
@@ -90,23 +95,27 @@ class PayloadBuilder
      * @param ScopeConfigInterface $scopeConfig
      * @param MediaConfig $mediaConfig
      * @param LoggerInterface $logger
+     * @param DescriptionSanitizer $descriptionSanitizer
      */
     public function __construct(
         StockRegistryInterface $stockRegistry,
         CategoryRepositoryInterface $categoryRepository,
         ScopeConfigInterface $scopeConfig,
         MediaConfig $mediaConfig,
-        LoggerInterface $logger
+        LoggerInterface $logger,
+        DescriptionSanitizer $descriptionSanitizer
     ) {
         $this->stockRegistry = $stockRegistry;
         $this->categoryRepository = $categoryRepository;
         $this->scopeConfig = $scopeConfig;
         $this->mediaConfig = $mediaConfig;
         $this->logger = $logger;
+        $this->descriptionSanitizer = $descriptionSanitizer;
     }
 
     /**
      * Assemble the Inventory Item payload (PUT /sell/inventory/v1/inventory_item/{sku}).
+     *
      * This call is a full upsert - no create-vs-update branching needed, unlike Etsy.
      *
      * @param Product $product
@@ -118,10 +127,15 @@ class PayloadBuilder
         $qty = max(0, (int)$this->stockRegistry->getStockItem($product->getId())->getQty());
 
         $productSection = [
-            'title' => substr((string)$product->getName(), 0, self::TITLE_MAX_LENGTH),
+            'title' => mb_substr(trim(strip_tags((string)$product->getName())), 0, self::TITLE_MAX_LENGTH),
             'description' => $this->formatDescription($product),
             'imageUrls' => $this->getImageUrls($product),
         ];
+
+        $brand = $this->getBrand($product);
+        if ($brand !== null) {
+            $productSection['brand'] = $brand;
+        }
 
         if ($personalizationInstructions !== null && $personalizationInstructions !== '') {
             $productSection['aspects'] = ['Personalization Instructions' => [$personalizationInstructions]];
@@ -201,6 +215,28 @@ class PayloadBuilder
     }
 
     /**
+     * Brand for the eBay "Brand" item specific, which most categories require.
+     *
+     * Uses the product's own brand/manufacturer attribute, then the configured default.
+     *
+     * @param Product $product
+     * @return string|null
+     */
+    public function getBrand(Product $product): ?string
+    {
+        foreach (['brand', 'manufacturer'] as $code) {
+            $value = $product->getData($code);
+            if (is_string($value) && trim($value) !== '') {
+                return mb_substr(trim($value), 0, 65);
+            }
+        }
+
+        $default = trim((string)$this->scopeConfig->getValue('ebay_integration/listing_defaults/default_brand'));
+
+        return $default !== '' ? mb_substr($default, 0, 65) : null;
+    }
+
+    /**
      * Extracts the mapped eBay leaf Category ID from the product's categories.
      *
      * @param Product $product
@@ -219,9 +255,11 @@ class PayloadBuilder
     }
 
     /**
-     * eBay's listingDescription accepts HTML directly, so this only needs to strip the
-     * parts that would actively break rendering or leak internal markup - not the full
-     * plain-text conversion Etsy's formatDescription() does.
+     * Sanitise the product description for eBay's listingDescription.
+     *
+     * Because eBay accepts HTML directly, the description is sanitised
+     * (no scripts, iframes, forms or links, no Magento directives) rather than converted
+     * to plain text the way Etsy's formatDescription() does.
      *
      * @param Product $product
      * @return string
@@ -230,16 +268,13 @@ class PayloadBuilder
     {
         $desc = (string)($product->getDescription() ?: $product->getName());
 
-        $desc = preg_replace('/<style\b[^>]*>(.*?)<\/style>/is', '', $desc);
-        $desc = preg_replace('/<script\b[^>]*>(.*?)<\/script>/is', '', $desc);
-        $desc = preg_replace('/\{\{.*?\}\}/s', '', (string)$desc);
-
-        return trim((string)$desc);
+        return $this->descriptionSanitizer->sanitize($desc);
     }
 
     /**
-     * Absolute image URLs for the product's gallery, in position order, capped at
-     * eBay's per-item limit.
+     * Absolute image URLs for the product's gallery, in position order.
+     *
+     * Capped at eBay's per-item limit.
      *
      * @param Product $product
      * @return string[]

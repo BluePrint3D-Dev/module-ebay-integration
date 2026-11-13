@@ -78,7 +78,8 @@ class AddEbayCategoryAttribute implements DataPatchInterface
                 'sort_order' => 10,
                 'global' => ScopedAttributeInterface::SCOPE_STORE,
                 'group' => 'Ebay Integration',
-                'note' => 'The numeric leaf category ID from the eBay site for this marketplace (e.g. 176984). Every product needs one mapped via its category before it can sync.',
+                'note' => 'The numeric leaf category ID from the eBay site for this marketplace (e.g. 176984). '
+                    . 'Every product needs one mapped via its category before it can sync.',
             ]
         );
 

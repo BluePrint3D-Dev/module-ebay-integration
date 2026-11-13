@@ -90,8 +90,9 @@ class EbayCustomOptionManager
     }
 
     /**
-     * Build the single Personalization instruction string eBay shows the buyer,
-     * summarising every non-priced dropdown/radio/text/area option on the product.
+     * Build the single Personalization instruction string eBay shows the buyer.
+     *
+     * Summarises every non-priced dropdown/radio/text/area option on the product.
      *
      * Priced dropdowns are excluded here only when Variation sync is available (Pro) -
      * they're synced separately as eBay Variations so their price adjustment actually
@@ -125,13 +126,13 @@ class EbayCustomOptionManager
 
         $instructions = implode('; ', $parts);
 
-        if (strlen($instructions) > self::PERSONALIZATION_CHAR_LIMIT) {
+        if (mb_strlen($instructions) > self::PERSONALIZATION_CHAR_LIMIT) {
             $this->handleUnsupported(
                 "Personalization instructions exceed eBay's " . self::PERSONALIZATION_CHAR_LIMIT
                 . "-character limit once all custom options are combined (built: \"{$instructions}\").",
                 $handlingMode
             );
-            $instructions = rtrim(substr($instructions, 0, self::PERSONALIZATION_CHAR_LIMIT - 1)) . '…';
+            $instructions = rtrim(mb_substr($instructions, 0, self::PERSONALIZATION_CHAR_LIMIT - 1)) . '…';
         }
 
         return $instructions;
@@ -183,7 +184,7 @@ class EbayCustomOptionManager
             }
 
             if (!empty($values)) {
-                $pricedDropdowns[] = ['title' => substr($option['title'], 0, 50), 'values' => $values];
+                $pricedDropdowns[] = ['title' => mb_substr($option['title'], 0, 50), 'values' => $values];
             }
         }
 
@@ -227,8 +228,9 @@ class EbayCustomOptionManager
     }
 
     /**
-     * Load native and shared options into one normalized shape so both personalization
-     * and priced-dropdown extraction can share the same source data.
+     * Load native and shared options into one normalized shape.
+     *
+     * Both personalization and priced-dropdown extraction share the same source data.
      *
      * @param Product $product
      * @return array Each entry: ['type', 'title', 'is_required', 'values' => [['title', 'price'], ...]]
@@ -294,8 +296,9 @@ class EbayCustomOptionManager
     }
 
     /**
-     * Truncate an option value's title to a safe variation-value label length, avoiding
-     * collisions the same way Etsy's equivalent does.
+     * Truncate an option value's title to a safe variation-value label length.
+     *
+     * Avoids collisions the same way Etsy's equivalent does.
      *
      * @param string $title
      * @param array $usedLabels Labels already assigned within this same dropdown, as a set (label => true)
@@ -303,7 +306,7 @@ class EbayCustomOptionManager
      */
     private function makeUniqueLabel(string $title, array $usedLabels): string
     {
-        $label = substr($title, 0, 50);
+        $label = mb_substr($title, 0, 50);
 
         if (!isset($usedLabels[$label])) {
             return $label;
@@ -311,7 +314,7 @@ class EbayCustomOptionManager
 
         for ($suffix = 2; $suffix <= 99; $suffix++) {
             $marker = " ({$suffix})";
-            $candidate = rtrim(substr($title, 0, 50 - strlen($marker))) . $marker;
+            $candidate = rtrim(mb_substr($title, 0, 50 - mb_strlen($marker))) . $marker;
 
             if (!isset($usedLabels[$candidate])) {
                 return $candidate;
@@ -385,8 +388,9 @@ class EbayCustomOptionManager
     }
 
     /**
-     * Handles options/instructions that don't fit eBay's constraints, based on the
-     * module's strict/lenient config.
+     * Handle options/instructions that don't fit eBay's constraints.
+     *
+     * Behaviour follows the module's strict/lenient config.
      *
      * @param string $message
      * @param string $mode

@@ -81,7 +81,8 @@ abstract class AbstractCachedOptionSource implements OptionSourceInterface
                     $options[] = $item;
                 }
             } catch (\Exception $e) {
-                // Stale/corrupt cache - fall back to just the placeholder rather than error
+                // Stale/corrupt cache: fall back to just the placeholder rather than error.
+                $options = [['value' => '', 'label' => $this->getPlaceholderLabel()]];
             }
         }
 

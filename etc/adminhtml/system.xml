@@ -75,6 +75,10 @@
                     <label>Inventory Location</label>
                     <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\InventoryLocation</source_model>
                 </field>
+                <field id="default_brand" translate="label comment" type="text" sortOrder="50" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Default Brand</label>
+                    <comment>Sent as the eBay "Brand" item specific when a product has no brand or manufacturer of its own. Most eBay categories require a Brand; use "Unbranded" if you make your own goods.</comment>
+                </field>
             </group>
 
             <group id="sync_settings" translate="label" type="text" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">

@@ -29,16 +29,18 @@ use Magento\Catalog\Model\Product;
 class InventoryPayloadBuilder
 {
     /**
-     * Assemble the inventory item group plus one inventory item + offer payload per
-     * variant combination, for up to 2 priced dropdowns.
+     * Assemble the inventory item group plus the payloads for each variant.
+     *
+     * Builds one inventory item + offer per variant combination, for up to 2 priced dropdowns.
      *
      * @param Product $product
-     * @param array $pricedDropdowns Each entry: ['title' => string, 'values' => [['label' => string, 'price' => float], ...]]
+     * @param array $pricedDropdowns Each entry: ['title' => string, 'values' => [['label', 'price'], ...]]
      * @param float $basePrice
      * @param int $qty
      * @param string $currency
-     * @param array $sharedInventoryItemFields ['condition', 'title', 'description', 'imageUrls']
-     * @param array $sharedOfferFields ['marketplaceId', 'categoryId', 'listingDescription', 'listingPolicies', 'merchantLocationKey']
+     * @param array $sharedInventoryItemFields ['condition', 'title', 'description', 'imageUrls', 'brand' (optional)]
+     * @param array $sharedOfferFields ['marketplaceId', 'categoryId', 'listingDescription', 'listingPolicies',
+     *     'merchantLocationKey']
      * @return array|null Null when there are no priced dropdowns to sync.
      */
     public function build(
@@ -79,16 +81,21 @@ class InventoryPayloadBuilder
                 $aspects[$entry['title']] = [$entry['value']['label']];
             }
 
+            $variantProduct = [
+                'title' => $sharedInventoryItemFields['title'],
+                'description' => $sharedInventoryItemFields['description'],
+                'imageUrls' => $sharedInventoryItemFields['imageUrls'],
+                'aspects' => $aspects,
+            ];
+            if (!empty($sharedInventoryItemFields['brand'])) {
+                $variantProduct['brand'] = $sharedInventoryItemFields['brand'];
+            }
+
             $variants[] = [
                 'sku' => $variantSku,
                 'inventoryItem' => [
                     'condition' => $sharedInventoryItemFields['condition'],
-                    'product' => [
-                        'title' => $sharedInventoryItemFields['title'],
-                        'description' => $sharedInventoryItemFields['description'],
-                        'imageUrls' => $sharedInventoryItemFields['imageUrls'],
-                        'aspects' => $aspects,
-                    ],
+                    'product' => $variantProduct,
                     'availability' => [
                         'shipToLocationAvailability' => ['quantity' => $qty]
                     ]
@@ -139,10 +146,9 @@ class InventoryPayloadBuilder
             $next = [];
             foreach ($combinations as $existing) {
                 foreach ($dropdown['values'] as $value) {
-                    $next[] = array_merge($existing, [[
-                        'title' => $dropdown['title'],
-                        'value' => $value
-                    ]]);
+                    $combination = $existing;
+                    $combination[] = ['title' => $dropdown['title'], 'value' => $value];
+                    $next[] = $combination;
                 }
             }
             $combinations = $next;

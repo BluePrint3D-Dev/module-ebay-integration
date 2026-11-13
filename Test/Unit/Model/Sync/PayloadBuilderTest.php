@@ -1,0 +1,260 @@
+<?php
+/**
+ * Copyright (c) 2026 BluePrint3D Ltd. All rights reserved.
+ *
+ * Commercial Software License (EULA)
+ * This software is licensed, not sold. Unauthorized reproduction, distribution,
+ * reverse engineering, or sublicensing of this source code, modified or
+ * unmodified, without an active license agreement from BluePrint3D Ltd
+ * is strictly prohibited.
+ *
+ * @author    BluePrint3D Ltd <support@blueprint3d.dev>
+ * @copyright 2026 BluePrint3D Ltd (Company No. 13473806)
+ * @license   Commercial Proprietary EULA (See LICENSE.txt)
+ */
+namespace BluePrint3D\EbayIntegration\Test\Unit\Model\Sync;
+
+use BluePrint3D\EbayIntegration\Model\Sync\DescriptionSanitizer;
+use BluePrint3D\EbayIntegration\Model\Sync\PayloadBuilder;
+use Magento\Catalog\Api\CategoryRepositoryInterface;
+use Magento\Catalog\Model\Product;
+use Magento\Catalog\Model\Product\Media\Config as MediaConfig;
+use Magento\CatalogInventory\Api\Data\StockItemInterface;
+use Magento\CatalogInventory\Api\StockRegistryInterface;
+use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\DataObject;
+use Magento\Framework\Data\Collection;
+use Magento\Framework\Exception\LocalizedException;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+
+class PayloadBuilderTest extends TestCase
+{
+    /**
+     * @var array Config values returned by the stubbed ScopeConfig, keyed by path.
+     */
+    private array $config = [];
+
+    /**
+     * @var float Quantity the stubbed stock item reports.
+     */
+    private float $stockQty = 7.0;
+
+    /**
+     * @var \PHPUnit\Framework\MockObject\MockObject
+     */
+    private $mediaConfig;
+
+    private function builder(): PayloadBuilder
+    {
+        $stockItem = $this->createMock(StockItemInterface::class);
+        $stockItem->method('getQty')->willReturnCallback(fn () => $this->stockQty);
+        $stock = $this->createMock(StockRegistryInterface::class);
+        $stock->method('getStockItem')->willReturn($stockItem);
+
+        $scope = $this->createMock(ScopeConfigInterface::class);
+        $scope->method('getValue')->willReturnCallback(fn ($path) => $this->config[$path] ?? null);
+
+        $this->mediaConfig = $this->createMock(MediaConfig::class);
+        $this->mediaConfig->method('getMediaUrl')->willReturnCallback(fn ($f) => 'https://m.test/media' . $f);
+
+        return new PayloadBuilder(
+            $stock,
+            $this->createMock(CategoryRepositoryInterface::class),
+            $scope,
+            $this->mediaConfig,
+            $this->createMock(LoggerInterface::class),
+            new DescriptionSanitizer()
+        );
+    }
+
+    private function product(array $data = []): Product
+    {
+        // Only the methods that reach into Magento's registry/object-manager are stubbed; the magic
+        // getters (getName, getDescription, ...) run for real over setData().
+        $product = $this->getMockBuilder(Product::class)->disableOriginalConstructor()
+            ->onlyMethods(['getMediaGalleryImages', 'getFinalPrice', 'getPrice', 'getSku'])->getMock();
+        $product->method('getMediaGalleryImages')->willReturn(null);
+        $product->method('getSku')->willReturnCallback(fn () => $product->getData('sku'));
+        $product->method('getFinalPrice')->willReturnCallback(fn () => (float)$product->getData('price'));
+        $product->method('getPrice')->willReturnCallback(fn () => (float)$product->getData('price'));
+        foreach ($data + ['id' => 1, 'sku' => 'SKU1', 'name' => 'Name', 'description' => 'Desc'] as $k => $v) {
+            $product->setData($k, $v);
+        }
+
+        return $product;
+    }
+
+    private function fullPolicies(): void
+    {
+        $this->config = [
+            'ebay_integration/listing_defaults/payment_policy_id' => 'P',
+            'ebay_integration/listing_defaults/fulfillment_policy_id' => 'F',
+            'ebay_integration/listing_defaults/return_policy_id' => 'R',
+            'ebay_integration/listing_defaults/merchant_location_key' => 'LOC',
+        ];
+    }
+
+    public function testInventoryItemBasics(): void
+    {
+        $item = $this->builder()->buildInventoryItem($this->product(), null);
+
+        $this->assertSame('NEW', $item['condition']);
+        $this->assertSame('Name', $item['product']['title']);
+        $this->assertSame(7, $item['availability']['shipToLocationAvailability']['quantity']);
+        $this->assertArrayNotHasKey('aspects', $item['product']);
+        $this->assertArrayNotHasKey('brand', $item['product']);
+    }
+
+    public function testConditionComesFromProductAttribute(): void
+    {
+        $item = $this->builder()->buildInventoryItem($this->product(['ebay_condition' => 'USED_EXCELLENT']), null);
+        $this->assertSame('USED_EXCELLENT', $item['condition']);
+    }
+
+    public function testNegativeStockIsSentAsZero(): void
+    {
+        $this->stockQty = -3.0;
+        $item = $this->builder()->buildInventoryItem($this->product(), null);
+        $this->assertSame(0, $item['availability']['shipToLocationAvailability']['quantity']);
+    }
+
+    public function testTitleIsTrimmedToEightyCharactersWithoutBreakingMultibyte(): void
+    {
+        $name = str_repeat('£', 100);
+        $item = $this->builder()->buildInventoryItem($this->product(['name' => $name]), null);
+
+        $this->assertSame(80, mb_strlen($item['product']['title']));
+        $this->assertTrue(mb_check_encoding($item['product']['title'], 'UTF-8'));
+    }
+
+    public function testTitleHasHtmlRemoved(): void
+    {
+        $item = $this->builder()->buildInventoryItem($this->product(['name' => '<b>Cake</b> Topper']), null);
+        $this->assertSame('Cake Topper', $item['product']['title']);
+    }
+
+    public function testPersonalizationBecomesAnAspect(): void
+    {
+        $item = $this->builder()->buildInventoryItem($this->product(), 'Name; Age');
+        $this->assertSame(['Name; Age'], $item['product']['aspects']['Personalization Instructions']);
+    }
+
+    public function testDescriptionIsSanitised(): void
+    {
+        $item = $this->builder()->buildInventoryItem(
+            $this->product(['description' => '<p>Hi <a href="https://x.test">there</a></p><script>x()</script>']),
+            null
+        );
+        $this->assertSame('<p>Hi there</p>', $item['product']['description']);
+    }
+
+    public function testDescriptionFallsBackToName(): void
+    {
+        $item = $this->builder()->buildInventoryItem($this->product(['description' => '']), null);
+        $this->assertSame('Name', $item['product']['description']);
+    }
+
+    public function testBrandPrefersProductThenManufacturerThenDefault(): void
+    {
+        $this->config['ebay_integration/listing_defaults/default_brand'] = 'Default Co';
+        $builder = $this->builder();
+
+        $this->assertSame('Own', $builder->getBrand($this->product(['brand' => 'Own', 'manufacturer' => 'Maker'])));
+        $this->assertSame('Maker', $builder->getBrand($this->product(['manufacturer' => 'Maker'])));
+        $this->assertSame('Default Co', $builder->getBrand($this->product()));
+    }
+
+    public function testBrandIsNullWhenNothingConfigured(): void
+    {
+        $this->assertNull($this->builder()->getBrand($this->product()));
+    }
+
+    public function testBrandIsAddedToInventoryItemAndCapped(): void
+    {
+        $item = $this->builder()->buildInventoryItem($this->product(['brand' => str_repeat('B', 100)]), null);
+        $this->assertSame(65, mb_strlen($item['product']['brand']));
+    }
+
+    public function testImageUrlsAreOrderedByPositionAndCappedAtTwentyFour(): void
+    {
+        $images = [];
+        for ($i = 30; $i >= 1; $i--) {
+            $images[] = new DataObject(['position' => $i, 'file' => "/img{$i}.jpg"]);
+        }
+        $gallery = $this->createMock(Collection::class);
+        $gallery->method('getSize')->willReturn(count($images));
+        $gallery->method('getItems')->willReturn($images);
+
+        $product = $this->getMockBuilder(Product::class)->disableOriginalConstructor()
+            ->onlyMethods(['getMediaGalleryImages'])->getMock();
+        $product->method('getMediaGalleryImages')->willReturn($gallery);
+        $product->setData('id', 1);
+        $product->setData('name', 'N');
+
+        $item = $this->builder()->buildInventoryItem($product, null);
+
+        $this->assertCount(24, $item['product']['imageUrls']);
+        $this->assertSame('https://m.test/media/img1.jpg', $item['product']['imageUrls'][0]);
+        $this->assertSame('https://m.test/media/img24.jpg', $item['product']['imageUrls'][23]);
+    }
+
+    public function testNoGalleryMeansNoImages(): void
+    {
+        $item = $this->builder()->buildInventoryItem($this->product(), null);
+        $this->assertSame([], $item['product']['imageUrls']);
+    }
+
+    public function testOfferRequiresAllListingDefaults(): void
+    {
+        $this->fullPolicies();
+        unset($this->config['ebay_integration/listing_defaults/merchant_location_key']);
+
+        $this->expectException(LocalizedException::class);
+        $this->builder()->buildOffer($this->product(['price' => 10]), '35');
+    }
+
+    public function testOfferShape(): void
+    {
+        $this->fullPolicies();
+        $offer = $this->builder()->buildOffer($this->product(['price' => 12.5]), '35');
+
+        $this->assertSame('SKU1', $offer['sku']);
+        $this->assertSame('EBAY_GB', $offer['marketplaceId']);
+        $this->assertSame('FIXED_PRICE', $offer['format']);
+        $this->assertSame('35', $offer['categoryId']);
+        $this->assertSame(7, $offer['availableQuantity']);
+        $this->assertSame('LOC', $offer['merchantLocationKey']);
+        $this->assertSame('P', $offer['listingPolicies']['paymentPolicyId']);
+        $this->assertSame('12.50', $offer['pricingSummary']['price']['value']);
+        $this->assertSame('GBP', $offer['pricingSummary']['price']['currency']);
+    }
+
+    public function testCurrencyFollowsMarketplace(): void
+    {
+        $this->fullPolicies();
+        $this->config['ebay_integration/api/marketplace_id'] = 'EBAY_DE';
+        $offer = $this->builder()->buildOffer($this->product(['price' => 1]), '35');
+
+        $this->assertSame('EUR', $offer['pricingSummary']['price']['currency']);
+        $this->assertSame('EBAY_DE', $offer['marketplaceId']);
+    }
+
+    public function testCalculatedPricePrefersFinalPrice(): void
+    {
+        $product = $this->createMock(Product::class);
+        $product->method('getFinalPrice')->willReturn(17.5);
+        $product->method('getPrice')->willReturn(25.0);
+
+        $this->assertSame(17.5, $this->builder()->getCalculatedPrice($product));
+    }
+
+    public function testCalculatedPriceFallsBackToPrice(): void
+    {
+        $product = $this->createMock(Product::class);
+        $product->method('getFinalPrice')->willReturn(0);
+        $product->method('getPrice')->willReturn(25.0);
+
+        $this->assertSame(25.0, $this->builder()->getCalculatedPrice($product));
+    }
+}
