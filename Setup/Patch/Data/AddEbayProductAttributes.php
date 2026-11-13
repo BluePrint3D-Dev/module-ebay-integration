@@ -69,6 +69,7 @@ class AddEbayProductAttributes implements DataPatchInterface
             'input' => 'boolean',
             'source' => \Magento\Eav\Model\Entity\Attribute\Source\Boolean::class,
             'default' => '0',
+            'required' => false,
             'global' => ScopedAttributeInterface::SCOPE_STORE,
             'group' => $groupName,
             'sort_order' => 10,

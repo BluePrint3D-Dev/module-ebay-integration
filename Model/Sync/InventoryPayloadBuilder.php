@@ -38,7 +38,8 @@ class InventoryPayloadBuilder
      * @param float $basePrice
      * @param int $qty
      * @param string $currency
-     * @param array $sharedInventoryItemFields ['condition', 'title', 'description', 'imageUrls', 'brand' (optional)]
+     * @param array $sharedInventoryItemFields ['condition', 'title', 'description', 'imageUrls',
+     *     'brand' (optional), 'personalization' (optional)]
      * @param array $sharedOfferFields ['marketplaceId', 'categoryId', 'listingDescription', 'listingPolicies',
      *     'merchantLocationKey']
      * @return array|null Null when there are no priced dropdowns to sync.
@@ -79,6 +80,11 @@ class InventoryPayloadBuilder
             foreach ($combination as $entry) {
                 $priceDelta += $entry['value']['price'];
                 $aspects[$entry['title']] = [$entry['value']['label']];
+            }
+
+            // Options that don't change the price travel as one Personalization instruction on every variant.
+            if (!empty($sharedInventoryItemFields['personalization'])) {
+                $aspects['Personalization Instructions'] = [$sharedInventoryItemFields['personalization']];
             }
 
             $variantProduct = [

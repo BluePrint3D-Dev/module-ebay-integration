@@ -219,7 +219,8 @@ class ProductSync
         // Build one prototype inventory item/offer purely to harvest the shared,
         // non-variant-specific fields (title, description, images, policies, etc.)
         // without duplicating that logic here.
-        $prototypeInventoryItem = $this->payloadBuilder->buildInventoryItem($product, null);
+        $personalization = $this->customOptionManager->extractPersonalizationInstructions($product);
+        $prototypeInventoryItem = $this->payloadBuilder->buildInventoryItem($product, $personalization);
         $prototypeOffer = $this->payloadBuilder->buildOffer($product, $categoryId);
 
         $sharedInventoryItemFields = [
@@ -228,6 +229,7 @@ class ProductSync
             'description' => $prototypeInventoryItem['product']['description'],
             'imageUrls' => $prototypeInventoryItem['product']['imageUrls'],
             'brand' => $prototypeInventoryItem['product']['brand'] ?? null,
+            'personalization' => $personalization,
         ];
         $sharedOfferFields = [
             'marketplaceId' => $prototypeOffer['marketplaceId'],

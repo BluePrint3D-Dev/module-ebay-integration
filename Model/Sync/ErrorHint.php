@@ -50,6 +50,15 @@ class ErrorHint
     ];
 
     /**
+     * Wording that marks a message as coming from eBay or the eBay connection itself.
+     *
+     * Our own validation messages (incomplete Listing Defaults, unsupported options and so on)
+     * mention policies, categories and the like too, but eBay did not reject anything there, so
+     * advice such as "eBay rejected a policy" would mislead.
+     */
+    private const EBAY_ORIGIN_MARKERS = ['eBay API Error', 'Cannot refresh eBay token', 'credentials missing'];
+
+    /**
      * Append advice to a raw eBay error message when one applies.
      *
      * @param string $message
@@ -57,6 +66,10 @@ class ErrorHint
      */
     public function explain(string $message): string
     {
+        if (!$this->comesFromEbay($message)) {
+            return $message;
+        }
+
         foreach (self::HINTS as $pattern => $advice) {
             if (preg_match($pattern, $message)) {
                 return $message . ' | Hint: ' . $advice;
@@ -64,5 +77,22 @@ class ErrorHint
         }
 
         return $message;
+    }
+
+    /**
+     * Whether the message was produced by an eBay response or the eBay connection.
+     *
+     * @param string $message
+     * @return bool
+     */
+    private function comesFromEbay(string $message): bool
+    {
+        foreach (self::EBAY_ORIGIN_MARKERS as $marker) {
+            if (stripos($message, $marker) !== false) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

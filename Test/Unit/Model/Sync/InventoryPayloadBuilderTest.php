@@ -110,6 +110,27 @@ class InventoryPayloadBuilderTest extends TestCase
         }
     }
 
+    public function testPersonalizationIsCarriedOnEveryVariantWhenPresent(): void
+    {
+        $dropdowns = [[
+            'title' => 'Size',
+            'values' => [['label' => 'S', 'price' => 0.0], ['label' => 'L', 'price' => 1.0]],
+        ]];
+
+        $with = $this->build($dropdowns, ['personalization' => 'Gift Message (optional)']);
+        foreach ($with['variants'] as $variant) {
+            $aspects = $variant['inventoryItem']['product']['aspects'];
+            $this->assertSame(['Gift Message (optional)'], $aspects['Personalization Instructions']);
+            $this->assertArrayHasKey('Size', $aspects);
+        }
+
+        $without = $this->build($dropdowns, ['personalization' => null]);
+        $this->assertArrayNotHasKey(
+            'Personalization Instructions',
+            $without['variants'][0]['inventoryItem']['product']['aspects']
+        );
+    }
+
     public function testBrandIsCarriedToVariantsOnlyWhenPresent(): void
     {
         $dropdowns = [['title' => 'Size', 'values' => [['label' => 'S', 'price' => 1.0]]]];

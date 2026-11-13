@@ -23,7 +23,10 @@ use Magento\Eav\Model\Entity\Attribute\ScopedAttributeInterface;
 /**
  * Class AddEbayConditionAttribute
  * Data patch for installing the ebay_condition product attribute - eBay rejects any
- * offer that omits this, unlike Etsy which has no equivalent required field.
+ * offer that omits a condition, unlike Etsy which has no equivalent field.
+ *
+ * The attribute is optional so products created through the REST API, imports or other
+ * extensions still save; the payload falls back to NEW when a product has no value.
  */
 class AddEbayConditionAttribute implements DataPatchInterface
 {
@@ -67,6 +70,7 @@ class AddEbayConditionAttribute implements DataPatchInterface
             'input' => 'select',
             'source' => \BluePrint3D\EbayIntegration\Model\Config\Source\Condition::class,
             'default' => 'NEW',
+            'required' => false,
             'global' => ScopedAttributeInterface::SCOPE_STORE,
             'group' => 'BluePrint3D Ebay Integration',
             'sort_order' => 20,

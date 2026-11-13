@@ -40,15 +40,22 @@ class ErrorHintTest extends TestCase
     public static function messageProvider(): array
     {
         return [
-            'item specifics' => ['The item specific Brand is missing.', 'Default Brand'],
-            'aspect wording' => ['Required aspect not provided', 'Default Brand'],
-            'category' => ['Invalid category id 123', 'leaf'],
-            'policy' => ['Invalid fulfillment policy', 'Sync from eBay'],
-            'location' => ['Merchant location not found', 'Inventory'],
-            'image' => ['Picture size too small', 'HTTPS'],
-            'title' => ['Title too long', '80 characters'],
-            'token' => ['invalid_grant: refresh token expired', 'Reconnect'],
+            'item specifics' => ['eBay API Error (400): The item specific Brand is missing.', 'Default Brand'],
+            'aspect wording' => ['eBay API Error (400): Required aspect not provided', 'Default Brand'],
+            'category' => ['eBay API Error (400): Invalid category id 123', 'leaf'],
+            'policy' => ['eBay API Error (400): Invalid fulfillment policy', 'Sync from eBay'],
+            'location' => ['eBay API Error (404): Merchant location not found', 'Inventory'],
+            'image' => ['eBay API Error (400): Picture size too small', 'HTTPS'],
+            'title' => ['eBay API Error (400): Title too long', '80 characters'],
+            'token' => ['Cannot refresh eBay token: invalid_grant: refresh token expired', 'Reconnect'],
         ];
+    }
+
+    public function testOurOwnMessagesGetNoHintEvenWhenTheyMentionPolicies(): void
+    {
+        $message = 'eBay Listing Defaults are incomplete - Payment/Fulfillment/Return Policy and '
+            . 'Inventory Location must all be selected before any product can sync.';
+        $this->assertSame($message, $this->hint->explain($message));
     }
 
     public function testUnrecognisedMessageIsReturnedUnchanged(): void
