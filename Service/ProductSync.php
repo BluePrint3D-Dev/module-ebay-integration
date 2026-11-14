@@ -176,7 +176,8 @@ class ProductSync
             return $this->syncAsSingleOffer($product, $categoryId);
         } catch (\Exception $e) {
             $message = $this->errorHint->explain($e->getMessage())
-                . $this->requiredAspects->describeIfMissing($e->getMessage(), $categoryId);
+                . $this->requiredAspects->describeIfMissing($e->getMessage(), $categoryId)
+                . $this->describePicturesIfRejected($e->getMessage(), $product);
             $this->logger->error("EBAY SYNC FAILED: " . $message);
             throw new LocalizedException(__('EBAY SYNC FAILED: %1', $message));
         }
@@ -262,20 +263,86 @@ class ProductSync
     }
 
     /**
+     * When eBay rejects pictures on an adopted listing, show how its pictures are set up.
+     *
+     * Best effort and read-only; empty for any other error or if the lookup fails.
+     *
+     * @param string $errorMessage
+     * @param Product $product
+     * @return string
+     */
+    private function describePicturesIfRejected(string $errorMessage, Product $product): string
+    {
+        if (!preg_match('/25014|picture/i', $errorMessage)) {
+            return '';
+        }
+
+        try {
+            $map = $this->decodeOfferIdMap($product->getData('ebay_sku_map'));
+            $parts = [];
+            if (!empty($map['group'])) {
+                $group = $this->ebayClient->request(
+                    'sell/inventory/v1/inventory_item_group/' . rawurlencode((string)$map['group'])
+                );
+                $parts[] = 'group ' . $map['group'] . ': ' . $this->describeUrls((array)($group['imageUrls'] ?? []))
+                    . '; pictures vary by: '
+                    . (implode(', ', (array)($group['variesBy']['aspectsImageVariesBy'] ?? [])) ?: 'nothing');
+            }
+            foreach (array_slice((array)($map['variants'] ?? ['' => $map['single'] ?? '']), 0, 5) as $sku) {
+                if ($sku === '') {
+                    continue;
+                }
+                $item = $this->ebayClient->request('sell/inventory/v1/inventory_item/' . rawurlencode((string)$sku));
+                $parts[] = 'item ' . $sku . ': ' . $this->describeUrls((array)($item['product']['imageUrls'] ?? []));
+            }
+
+            return $parts ? ' | Pictures on eBay now - ' . implode(' / ', $parts) : '';
+        } catch (\Exception $e) {
+            return '';
+        }
+    }
+
+    /**
+     * Summarise picture addresses by count and host, without printing the whole address.
+     *
+     * @param array $urls
+     * @return string
+     */
+    private function describeUrls(array $urls): string
+    {
+        $hosts = [];
+        foreach ($urls as $url) {
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction -- only reads the host for a diagnostic message
+            $host = (string)parse_url((string)$url, PHP_URL_HOST);
+            $hosts[$host] = ($hosts[$host] ?? 0) + 1;
+        }
+        $described = [];
+        foreach ($hosts as $host => $count) {
+            $described[] = $count . ' on ' . ($host ?: 'unknown');
+        }
+
+        return $urls ? implode(', ', $described) : 'none';
+    }
+
+    /**
      * What an adopted variation group already has on eBay: its common specifics and its pictures.
      *
      * @param string $groupKey
-     * @return array ['aspects' => array, 'imageUrls' => string[]]
+     * @return array ['aspects' => array, 'imageUrls' => string[], 'imagesVaryBy' => string[]]
      */
     private function existingGroup(string $groupKey): array
     {
         try {
             $group = $this->ebayClient->request('sell/inventory/v1/inventory_item_group/' . rawurlencode($groupKey));
         } catch (\Exception $e) {
-            return ['aspects' => [], 'imageUrls' => []];
+            return ['aspects' => [], 'imageUrls' => [], 'imagesVaryBy' => []];
         }
 
-        return ['aspects' => (array)($group['aspects'] ?? []), 'imageUrls' => (array)($group['imageUrls'] ?? [])];
+        return [
+            'aspects' => (array)($group['aspects'] ?? []),
+            'imageUrls' => (array)($group['imageUrls'] ?? []),
+            'imagesVaryBy' => (array)($group['variesBy']['aspectsImageVariesBy'] ?? []),
+        ];
     }
 
     /**
@@ -447,7 +514,12 @@ class ProductSync
         // 2. UPSERT THE INVENTORY ITEM GROUP, now that all its variant SKUs exist
         $groupKey = $groupPayload['groupKey'];
         if ($adopted) {
-            $groupPayload['group'] = $this->keepExisting($groupPayload['group'], $this->existingGroup($groupKey));
+            $existingGroup = $this->existingGroup($groupKey);
+            $groupPayload['group'] = $this->keepExisting($groupPayload['group'], $existingGroup);
+            if ($existingGroup['imagesVaryBy']) {
+                // The listing's pictures differ per variation (for example per Size); keep that setting.
+                $groupPayload['group']['variesBy']['aspectsImageVariesBy'] = $existingGroup['imagesVaryBy'];
+            }
         }
         $this->putInventoryItemGroup($groupKey, $groupPayload['group'], $prototypeOffer['listingDescription']);
 
