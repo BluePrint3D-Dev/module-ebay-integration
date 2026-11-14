@@ -38,6 +38,8 @@ class EbayClient
 {
     private const API_BASE_URL_PRODUCTION = 'https://api.ebay.com/';
     private const API_BASE_URL_SANDBOX = 'https://api.sandbox.ebay.com/';
+    private const MEDIA_BASE_URL_PRODUCTION = 'https://apim.ebay.com/';
+    private const MEDIA_BASE_URL_SANDBOX = 'https://apim.sandbox.ebay.com/';
     private const TOKEN_URL_PRODUCTION = 'https://api.ebay.com/identity/v1/oauth2/token';
     private const TOKEN_URL_SANDBOX = 'https://api.sandbox.ebay.com/identity/v1/oauth2/token';
 
@@ -80,6 +82,11 @@ class EbayClient
      * @var CurlFactory
      */
     protected $curlFactory;
+
+    /**
+     * @var array Response headers of the most recent request.
+     */
+    private $lastResponseHeaders = [];
 
     /**
      * EbayClient constructor.
@@ -130,7 +137,9 @@ class EbayClient
         }
 
         $marketplaceId = $this->scopeConfig->getValue('ebay_integration/api/marketplace_id') ?: 'EBAY_GB';
-        $url = $this->getApiBaseUrl() . ltrim($endpoint, '/');
+        $url = strpos((string)$endpoint, 'https://') === 0
+            ? $endpoint
+            : $this->getApiBaseUrl() . ltrim($endpoint, '/');
 
         /** @var \Magento\Framework\HTTP\Client\Curl $curl */
         $curl = $this->curlFactory->create();
@@ -158,6 +167,7 @@ class EbayClient
 
         $responseBody = $curl->getBody();
         $statusCode = $curl->getStatus();
+        $this->lastResponseHeaders = (array)$curl->getHeaders();
 
         if ($statusCode === 401 && !$isRetry) {
             $this->logger->info('eBay Access Token expired. Attempting automatic refresh...');
@@ -174,6 +184,43 @@ class EbayClient
         }
 
         return empty($responseBody) ? [] : $this->json->unserialize($responseBody);
+    }
+
+    /**
+     * Upload a picture to eBay's own picture hosting (Media API) and return its eBay-hosted address.
+     *
+     * Listings must not mix pictures hosted by eBay with pictures hosted elsewhere, so a listing that eBay already
+     * hosts is given eBay-hosted pictures only. eBay fetches the picture from $imageUrl itself.
+     *
+     * @param string $imageUrl Public HTTPS address of the picture.
+     * @return string
+     * @throws LocalizedException
+     */
+    public function uploadPicture(string $imageUrl): string
+    {
+        $base = $this->getMediaBaseUrl() . 'commerce/media/v1_beta/image/';
+        $created = $this->request($base . 'create_image_from_url', 'POST', ['imageUrl' => $imageUrl]);
+        if (!empty($created['imageUrl'])) {
+            return (string)$created['imageUrl'];
+        }
+
+        $location = '';
+        foreach ($this->lastResponseHeaders as $name => $value) {
+            if (strtolower((string)$name) === 'location') {
+                $location = (string)$value;
+            }
+        }
+        $imageId = trim((string)substr($location, (int)strrpos($location, '/')), '/');
+        if ($imageId === '') {
+            throw new LocalizedException(__('eBay did not return an address for the uploaded picture.'));
+        }
+
+        $image = $this->request($base . rawurlencode($imageId));
+        if (empty($image['imageUrl'])) {
+            throw new LocalizedException(__('eBay did not return an address for the uploaded picture.'));
+        }
+
+        return (string)$image['imageUrl'];
     }
 
     /**
@@ -244,6 +291,19 @@ class EbayClient
     {
         $environment = $this->scopeConfig->getValue('ebay_integration/api/environment');
         return $environment === Environment::PRODUCTION ? self::API_BASE_URL_PRODUCTION : self::API_BASE_URL_SANDBOX;
+    }
+
+    /**
+     * The Media API base URL (picture hosting) for the configured environment.
+     *
+     * @return string
+     */
+    private function getMediaBaseUrl(): string
+    {
+        $environment = $this->scopeConfig->getValue('ebay_integration/api/environment');
+        return $environment === Environment::PRODUCTION
+            ? self::MEDIA_BASE_URL_PRODUCTION
+            : self::MEDIA_BASE_URL_SANDBOX;
     }
 
     /**

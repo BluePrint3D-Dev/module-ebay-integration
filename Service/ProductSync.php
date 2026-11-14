@@ -368,7 +368,8 @@ class ProductSync
      * What an adopted variation group already has on eBay: its common specifics and its pictures.
      *
      * @param string $groupKey
-     * @return array ['aspects' => array, 'imageUrls' => string[], 'imagesVaryBy' => string[], 'specifications' => array]
+     * @return array ['aspects' => array, 'imageUrls' => string[], 'imagesVaryBy' => string[],
+     *     'specifications' => array]
      */
     private function existingGroup(string $groupKey): array
     {
@@ -412,8 +413,8 @@ class ProductSync
     /**
      * Keep the live listing's wording for a variation value that differs from Magento's only in punctuation.
      *
-     * eBay compares the values we send with the variations of the live listing and refuses a renamed one
-     * ('Approx.' against 'Approx' is enough). Values that really differ come from Magento unchanged.
+     * The live listing's variations are what eBay compares our values with, and it refuses a renamed one.
+     * A missing full stop counts as renamed. Values that really differ come from Magento unchanged.
      *
      * @param array $groupPayload From InventoryPayloadBuilder::build().
      * @param array $liveSpecifications The group's variesBy.specifications on eBay.
@@ -454,15 +455,74 @@ class ProductSync
     }
 
     /**
+     * Put the product's Magento pictures on eBay's own picture hosting.
+     *
+     * Uploads are remembered in the product's sku map (source address => eBay address), so a picture is only
+     * uploaded once. A picture eBay cannot fetch is skipped and logged; if none can be uploaded the listing
+     * simply keeps the pictures it has.
+     *
+     * @param Product $product
+     * @param string[] $sourceUrls Our picture addresses, in order.
+     * @param array $skuMap The product's decoded ebay_sku_map.
+     * @return string[] eBay-hosted addresses, in the same order.
+     */
+    private function hostedPictures(Product $product, array $sourceUrls, array $skuMap): array
+    {
+        $known = (array)($skuMap['images'] ?? []);
+        $hosted = [];
+        $failures = [];
+        $added = false;
+        foreach ($sourceUrls as $url) {
+            if (!isset($known[$url])) {
+                try {
+                    $known[$url] = $this->ebayClient->uploadPicture((string)$url);
+                    $added = true;
+                } catch (\Exception $e) {
+                    $this->logger->warning('eBay picture upload failed', ['url' => $url, 'error' => $e->getMessage()]);
+                    $failures[] = $e->getMessage();
+                    continue;
+                }
+            }
+            $hosted[] = $known[$url];
+        }
+
+        if ($added) {
+            $skuMap['images'] = $known;
+            $this->productAction->updateAttributes(
+                [$product->getId()],
+                ['ebay_sku_map' => $this->json->serialize($skuMap)],
+                0
+            );
+        }
+
+        if ($failures) {
+            $this->report = (string)__(
+                'Synced to eBay, but %1 of %2 picture(s) could not be uploaded to eBay (%3).',
+                count($failures),
+                count($sourceUrls),
+                mb_substr($failures[0], 0, 300)
+            );
+        }
+
+        return $hosted;
+    }
+
+    /**
      * Apply what an adopted item already has: its specifics under ours, and its own pictures.
      *
      * @param array $product The inventory item's product section.
      * @param array $existing From existingItem() or existingGroup().
+     * @param string[] $hostedPictures eBay-hosted pictures to use instead of the existing ones, if any.
      * @return array
      */
-    private function keepExisting(array $product, array $existing): array
+    private function keepExisting(array $product, array $existing, array $hostedPictures = []): array
     {
         $product['aspects'] = ($product['aspects'] ?? []) + $existing['aspects'];
+        if ($hostedPictures) {
+            $product['imageUrls'] = $hostedPictures;
+
+            return $product;
+        }
         // Never add our own hosted pictures to an adopted listing, and drop any that an earlier save left behind:
         // eBay rejects a listing that mixes its own (EPS) pictures with self-hosted ones (error 25014).
         $kept = array_values(array_filter(
@@ -498,7 +558,11 @@ class ProductSync
         $inventoryItem = $this->payloadBuilder->buildInventoryItem($product, $personalization);
         if ($adoptedSku !== null) {
             // A taken-over listing keeps the specifics it already has; ours win where the names clash.
-            $inventoryItem['product'] = $this->keepExisting($inventoryItem['product'], $this->existingItem($sku));
+            $inventoryItem['product'] = $this->keepExisting(
+                $inventoryItem['product'],
+                $this->existingItem($sku),
+                $this->hostedPictures($product, (array)($inventoryItem['product']['imageUrls'] ?? []), $skuMap)
+            );
         }
         $this->ebayClient->request('sell/inventory/v1/inventory_item/' . rawurlencode($sku), 'PUT', $inventoryItem);
 
@@ -592,6 +656,11 @@ class ProductSync
             $groupPayload = $this->useLiveValues($groupPayload, $existingGroup['specifications']);
         }
 
+        // A taken-over listing is hosted by eBay, so the product's pictures go to eBay's picture hosting first.
+        $hostedPictures = $adopted
+            ? $this->hostedPictures($product, (array)$sharedInventoryItemFields['imageUrls'], $skuMap)
+            : [];
+
         // 1. UPSERT EACH VARIANT'S INVENTORY ITEM FIRST - eBay rejects the group in step 2
         // if it references SKUs that don't exist as inventory items yet.
         $adoptedSkus = array_flip((array)($adopted['variants'] ?? []));
@@ -617,7 +686,11 @@ class ProductSync
             foreach ($groupPayload['group']['variesBy']['specifications'] as $specification) {
                 unset($existingGroup['aspects'][$specification['name']]);
             }
-            $groupPayload['group'] = $this->keepExisting($groupPayload['group'], $existingGroup);
+            $groupPayload['group'] = $this->keepExisting(
+                $groupPayload['group'],
+                $existingGroup,
+                $hostedPictures
+            );
             if ($existingGroup['imagesVaryBy']) {
                 // The listing's pictures differ per variation (for example per Size); keep that setting.
                 $groupPayload['group']['variesBy']['aspectsImageVariesBy'] = $existingGroup['imagesVaryBy'];
