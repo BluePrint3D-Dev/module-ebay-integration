@@ -24,6 +24,7 @@ use Psr\Log\LoggerInterface;
 use BluePrint3D\EbayIntegration\Model\Sync\PayloadBuilder;
 use BluePrint3D\EbayIntegration\Model\Sync\ErrorHint;
 use BluePrint3D\EbayIntegration\Model\Sync\InventoryPayloadBuilder;
+use BluePrint3D\EbayIntegration\Model\Sync\VariantMatcher;
 
 /**
  * Class ProductSync
@@ -328,17 +329,18 @@ class ProductSync
      * What an adopted variation group already has on eBay: its common specifics and its pictures.
      *
      * @param string $groupKey
-     * @return array ['aspects' => array, 'imageUrls' => string[], 'imagesVaryBy' => string[]]
+     * @return array ['aspects' => array, 'imageUrls' => string[], 'imagesVaryBy' => string[], 'specifications' => array]
      */
     private function existingGroup(string $groupKey): array
     {
         try {
             $group = $this->ebayClient->request('sell/inventory/v1/inventory_item_group/' . rawurlencode($groupKey));
         } catch (\Exception $e) {
-            return ['aspects' => [], 'imageUrls' => [], 'imagesVaryBy' => []];
+            return ['aspects' => [], 'imageUrls' => [], 'imagesVaryBy' => [], 'specifications' => []];
         }
 
         return [
+            'specifications' => (array)($group['variesBy']['specifications'] ?? []),
             'aspects' => (array)($group['aspects'] ?? []),
             'imageUrls' => (array)($group['imageUrls'] ?? []),
             'imagesVaryBy' => (array)($group['variesBy']['aspectsImageVariesBy'] ?? []),
@@ -366,6 +368,51 @@ class ProductSync
             'aspects' => (array)($item['product']['aspects'] ?? []),
             'imageUrls' => (array)($item['product']['imageUrls'] ?? []),
         ];
+    }
+
+    /**
+     * Replace our variation values with eBay's own wording for the same value.
+     *
+     * Magento may say 'Medium' where the listing says 'Medium (Approx 6")'; eBay requires the group and its
+     * variations to agree, and buyers should keep seeing the listing's wording. Values eBay does not know are
+     * left as they are.
+     *
+     * @param array $groupPayload From InventoryPayloadBuilder::build().
+     * @param array $ebaySpecifications The group's variesBy.specifications on eBay.
+     * @return array
+     */
+    private function useEbayValues(array $groupPayload, array $ebaySpecifications): array
+    {
+        $wording = [];
+        foreach ($ebaySpecifications as $specification) {
+            foreach ((array)($specification['values'] ?? []) as $value) {
+                $wording[(string)$specification['name']][VariantMatcher::normalise((string)$value)] = (string)$value;
+            }
+        }
+        $translate = static function (string $name, string $value) use ($wording): string {
+            return $wording[$name][VariantMatcher::normalise($value)] ?? $value;
+        };
+
+        foreach ($groupPayload['group']['variesBy']['specifications'] as &$specification) {
+            $name = (string)$specification['name'];
+            $specification['values'] = array_values(array_unique(array_map(
+                static fn($value) => $translate($name, (string)$value),
+                $specification['values']
+            )));
+        }
+        unset($specification);
+
+        foreach ($groupPayload['variants'] as &$variant) {
+            foreach ($variant['inventoryItem']['product']['aspects'] as $name => &$values) {
+                if (isset($wording[$name])) {
+                    $values = array_map(static fn($value) => $translate((string)$name, (string)$value), $values);
+                }
+            }
+            unset($values);
+        }
+        unset($variant);
+
+        return $groupPayload;
     }
 
     /**
@@ -501,6 +548,13 @@ class ProductSync
             return $this->syncAsSingleOffer($product, $categoryId);
         }
 
+        $existingGroup = [];
+        if ($adopted) {
+            // Show the variation values the way the listing already words them, e.g. 'Medium (Approx 6")'.
+            $existingGroup = $this->existingGroup($groupPayload['groupKey']);
+            $groupPayload = $this->useEbayValues($groupPayload, $existingGroup['specifications']);
+        }
+
         // 1. UPSERT EACH VARIANT'S INVENTORY ITEM FIRST - eBay rejects the group in step 2
         // if it references SKUs that don't exist as inventory items yet.
         $adoptedSkus = array_flip((array)($adopted['variants'] ?? []));
@@ -522,7 +576,10 @@ class ProductSync
         // 2. UPSERT THE INVENTORY ITEM GROUP, now that all its variant SKUs exist
         $groupKey = $groupPayload['groupKey'];
         if ($adopted) {
-            $existingGroup = $this->existingGroup($groupKey);
+            // A varying aspect is described by the variations, not by the group's own specifics.
+            foreach ($groupPayload['group']['variesBy']['specifications'] as $specification) {
+                unset($existingGroup['aspects'][$specification['name']]);
+            }
             $groupPayload['group'] = $this->keepExisting($groupPayload['group'], $existingGroup);
             if ($existingGroup['imagesVaryBy']) {
                 // The listing's pictures differ per variation (for example per Size); keep that setting.
