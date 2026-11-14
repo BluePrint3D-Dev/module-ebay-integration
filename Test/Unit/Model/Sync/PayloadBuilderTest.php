@@ -185,6 +185,19 @@ class PayloadBuilderTest extends TestCase
         $this->assertSame(['Name; Age'], $item['product']['aspects']['Personalization Instructions']);
     }
 
+    public function testPersonalizationLongerThanEbaysSpecificLimitIsLeftOff(): void
+    {
+        $text = 'Name; Age (If Required) (optional); Colour Changes (If Required) (optional)';
+        $this->assertGreaterThan(65, mb_strlen($text));
+
+        $item = $this->builder()->buildInventoryItem($this->product(), $text);
+        $this->assertArrayNotHasKey('aspects', $item['product']);
+
+        $exact = str_repeat('a', 65);
+        $item = $this->builder()->buildInventoryItem($this->product(), $exact);
+        $this->assertSame([$exact], $item['product']['aspects']['Personalization Instructions']);
+    }
+
     public function testDescriptionIsSanitised(): void
     {
         $this->fullPolicies();

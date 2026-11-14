@@ -50,6 +50,11 @@ class PayloadBuilder
     private const ITEM_DESCRIPTION_MAX_BYTES = 3800;
 
     /**
+     * eBay limits every item specific value to 65 characters.
+     */
+    private const ASPECT_VALUE_MAX_LENGTH = 65;
+
+    /**
      * eBay accepts at most 24 image URLs per inventory item.
      */
     private const MAX_IMAGES = 24;
@@ -158,7 +163,11 @@ class PayloadBuilder
         }
 
         $aspects = $this->getItemSpecifics($product);
-        if ($personalizationInstructions !== null && $personalizationInstructions !== '') {
+        // A custom item specific must fit eBay's 65-character limit; a longer summary of the product's
+        // options is left off rather than rejected (or cut into nonsense).
+        if ($personalizationInstructions !== null && $personalizationInstructions !== ''
+            && mb_strlen($personalizationInstructions) <= self::ASPECT_VALUE_MAX_LENGTH
+        ) {
             $aspects['Personalization Instructions'] = [$personalizationInstructions];
         }
         if ($aspects) {

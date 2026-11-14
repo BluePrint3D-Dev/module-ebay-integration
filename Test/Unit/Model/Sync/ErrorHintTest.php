@@ -40,8 +40,8 @@ class ErrorHintTest extends TestCase
     public static function messageProvider(): array
     {
         return [
-            'item specifics' => ['eBay API Error (400): The item specific Brand is missing.', 'Default Brand'],
-            'aspect wording' => ['eBay API Error (400): Required aspect not provided', 'Default Brand'],
+            'item specifics' => ['eBay API Error (400): The item specific Brand is missing.', 'eBay Item Specifics'],
+            'aspect wording' => ['eBay API Error (400): Required aspect not provided', '65 characters'],
             'category' => ['eBay API Error (400): Invalid category id 123', 'leaf'],
             'policy' => ['eBay API Error (400): Invalid fulfillment policy', 'Sync from eBay'],
             'location' => ['eBay API Error (404): Merchant location not found', 'Inventory'],

@@ -31,8 +31,9 @@ class ErrorHint
             => 'eBay rejected the description. The Magento product description may be empty or too long; '
             . 'shorten it or tidy its formatting.',
         '/item specific|aspect/i'
-            => 'eBay requires item specifics (such as Brand) for this category. Set a Default Brand under '
-            . 'eBay Integration > Listing Defaults, or add the missing detail to the product.',
+            => 'eBay rejected an item specific: it may be missing (each category requires some, such as Type '
+            . 'or Brand) or a value may be over 65 characters. Set them under eBay Item Specifics on the '
+            . 'Magento category, or the Default Brand under Listing Defaults.',
         '/category/i'
             => 'eBay rejected the category. Check the eBay Category ID on the Magento category is a leaf '
             . 'category for your marketplace.',
