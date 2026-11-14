@@ -378,8 +378,16 @@ class ProductSync
     private function keepExisting(array $product, array $existing): array
     {
         $product['aspects'] = ($product['aspects'] ?? []) + $existing['aspects'];
-        if ($existing['imageUrls']) {
-            $product['imageUrls'] = $existing['imageUrls'];
+        // Never add our own hosted pictures to an adopted listing, and drop any that an earlier save left behind:
+        // eBay rejects a listing that mixes its own (EPS) pictures with self-hosted ones (error 25014).
+        $kept = array_values(array_filter(
+            $existing['imageUrls'],
+            static fn($url) => stripos((string)$url, 'ebayimg.com') !== false
+        ));
+        if ($kept) {
+            $product['imageUrls'] = $kept;
+        } else {
+            unset($product['imageUrls']);
         }
 
         return $product;
