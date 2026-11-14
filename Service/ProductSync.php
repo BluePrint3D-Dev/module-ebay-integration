@@ -274,11 +274,7 @@ class ProductSync
 
         // 2. UPSERT THE INVENTORY ITEM GROUP, now that all its variant SKUs exist
         $groupKey = $groupPayload['groupKey'];
-        $this->ebayClient->request(
-            'sell/inventory/v1/inventory_item_group/' . rawurlencode($groupKey),
-            'PUT',
-            $groupPayload['group']
-        );
+        $this->putInventoryItemGroup($groupKey, $groupPayload['group'], $prototypeOffer['listingDescription']);
 
         // 3. CREATE OR UPDATE EACH VARIANT'S OFFER
         $existingOfferIds = $this->decodeOfferIdMap($product->getData('ebay_offer_id'));
@@ -316,6 +312,39 @@ class ProductSync
         }
 
         return $listingId;
+    }
+
+    /**
+     * Upsert the inventory item group, whose description is what buyers read on a multi-variation listing.
+     *
+     * Tries the cleaned-up HTML description first, so paragraphs and headings survive and nothing is
+     * cut short. If eBay refuses it for the group, falls back to the plain-text description.
+     *
+     * @param string $groupKey
+     * @param array $group
+     * @param string $htmlDescription
+     * @return void
+     * @throws \Exception
+     */
+    private function putInventoryItemGroup(string $groupKey, array $group, string $htmlDescription): void
+    {
+        $endpoint = 'sell/inventory/v1/inventory_item_group/' . rawurlencode($groupKey);
+        $plainDescription = $group['description'];
+
+        if ($htmlDescription === '') {
+            $this->ebayClient->request($endpoint, 'PUT', $group);
+            return;
+        }
+
+        try {
+            $this->ebayClient->request($endpoint, 'PUT', ['description' => $htmlDescription] + $group);
+        } catch (\Exception $e) {
+            if (!preg_match('/25718|description/i', $e->getMessage())) {
+                throw $e;
+            }
+            $this->logger->info('EBAY SYNC: group rejected the HTML description, retrying with plain text.');
+            $this->ebayClient->request($endpoint, 'PUT', ['description' => $plainDescription] + $group);
+        }
     }
 
     /**

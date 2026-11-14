@@ -101,7 +101,7 @@ class ProductSaveObserver implements ObserverInterface
             try {
                 $listingId = $this->productSync->syncRealTime($product);
                 $this->messageManager->addSuccessMessage(
-                    __("Successfully created/updated Draft Listing on eBay! (ID: %1)", $listingId)
+                    __("Synced to eBay. Listing (item) ID: %1", $listingId)
                 );
             } catch (\Exception $e) {
                 $this->messageManager->addErrorMessage(__("Ebay Sync Error: %1", $e->getMessage()));
