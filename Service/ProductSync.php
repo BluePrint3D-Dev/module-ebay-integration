@@ -262,37 +262,60 @@ class ProductSync
     }
 
     /**
-     * The common item specifics an eBay variation group already has.
+     * What an adopted variation group already has on eBay: its common specifics and its pictures.
      *
      * @param string $groupKey
-     * @return array
+     * @return array ['aspects' => array, 'imageUrls' => string[]]
      */
-    private function existingGroupAspects(string $groupKey): array
+    private function existingGroup(string $groupKey): array
     {
         try {
             $group = $this->ebayClient->request('sell/inventory/v1/inventory_item_group/' . rawurlencode($groupKey));
         } catch (\Exception $e) {
-            return [];
+            return ['aspects' => [], 'imageUrls' => []];
         }
 
-        return (array)($group['aspects'] ?? []);
+        return ['aspects' => (array)($group['aspects'] ?? []), 'imageUrls' => (array)($group['imageUrls'] ?? [])];
     }
 
     /**
-     * The item specifics a listing already has on eBay, so an update can add to them instead of wiping them.
+     * What an adopted item already has on eBay: its specifics and its pictures.
+     *
+     * An update adds to the specifics instead of wiping them, and keeps the pictures: eBay does not allow a
+     * listing to mix its own hosted pictures with ours, so an adopted listing keeps its photos for now.
      *
      * @param string $sku
-     * @return array
+     * @return array ['aspects' => array, 'imageUrls' => string[]]
      */
-    private function existingItemAspects(string $sku): array
+    private function existingItem(string $sku): array
     {
         try {
             $item = $this->ebayClient->request('sell/inventory/v1/inventory_item/' . rawurlencode($sku));
         } catch (\Exception $e) {
-            return [];
+            return ['aspects' => [], 'imageUrls' => []];
         }
 
-        return (array)($item['product']['aspects'] ?? []);
+        return [
+            'aspects' => (array)($item['product']['aspects'] ?? []),
+            'imageUrls' => (array)($item['product']['imageUrls'] ?? []),
+        ];
+    }
+
+    /**
+     * Apply what an adopted item already has: its specifics under ours, and its own pictures.
+     *
+     * @param array $product The inventory item's product section.
+     * @param array $existing From existingItem() or existingGroup().
+     * @return array
+     */
+    private function keepExisting(array $product, array $existing): array
+    {
+        $product['aspects'] = ($product['aspects'] ?? []) + $existing['aspects'];
+        if ($existing['imageUrls']) {
+            $product['imageUrls'] = $existing['imageUrls'];
+        }
+
+        return $product;
     }
 
     /**
@@ -315,8 +338,7 @@ class ProductSync
         $inventoryItem = $this->payloadBuilder->buildInventoryItem($product, $personalization);
         if ($adoptedSku !== null) {
             // A taken-over listing keeps the specifics it already has; ours win where the names clash.
-            $inventoryItem['product']['aspects'] = ($inventoryItem['product']['aspects'] ?? [])
-                + $this->existingItemAspects($sku);
+            $inventoryItem['product'] = $this->keepExisting($inventoryItem['product'], $this->existingItem($sku));
         }
         $this->ebayClient->request('sell/inventory/v1/inventory_item/' . rawurlencode($sku), 'PUT', $inventoryItem);
 
@@ -410,8 +432,10 @@ class ProductSync
         foreach ($groupPayload['variants'] as $variant) {
             if (isset($adoptedSkus[$variant['sku']])) {
                 // A taken-over variant keeps the specifics it already has; ours win where the names clash.
-                $ours = $variant['inventoryItem']['product']['aspects'] ?? [];
-                $variant['inventoryItem']['product']['aspects'] = $ours + $this->existingItemAspects($variant['sku']);
+                $variant['inventoryItem']['product'] = $this->keepExisting(
+                    $variant['inventoryItem']['product'],
+                    $this->existingItem($variant['sku'])
+                );
             }
             $this->ebayClient->request(
                 'sell/inventory/v1/inventory_item/' . rawurlencode($variant['sku']),
@@ -423,8 +447,7 @@ class ProductSync
         // 2. UPSERT THE INVENTORY ITEM GROUP, now that all its variant SKUs exist
         $groupKey = $groupPayload['groupKey'];
         if ($adopted) {
-            $groupPayload['group']['aspects'] = ($groupPayload['group']['aspects'] ?? [])
-                + $this->existingGroupAspects($groupKey);
+            $groupPayload['group'] = $this->keepExisting($groupPayload['group'], $this->existingGroup($groupKey));
         }
         $this->putInventoryItemGroup($groupKey, $groupPayload['group'], $prototypeOffer['listingDescription']);
 
