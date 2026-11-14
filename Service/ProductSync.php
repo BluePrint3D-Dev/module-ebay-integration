@@ -24,7 +24,6 @@ use Psr\Log\LoggerInterface;
 use BluePrint3D\EbayIntegration\Model\Sync\PayloadBuilder;
 use BluePrint3D\EbayIntegration\Model\Sync\ErrorHint;
 use BluePrint3D\EbayIntegration\Model\Sync\InventoryPayloadBuilder;
-use BluePrint3D\EbayIntegration\Model\Sync\VariantMatcher;
 
 /**
  * Class ProductSync
@@ -178,7 +177,8 @@ class ProductSync
         } catch (\Exception $e) {
             $message = $this->errorHint->explain($e->getMessage())
                 . $this->requiredAspects->describeIfMissing($e->getMessage(), $categoryId)
-                . $this->describePicturesIfRejected($e->getMessage(), $product);
+                . $this->describePicturesIfRejected($e->getMessage(), $product)
+                . $this->describeVariationsIfRejected($e->getMessage(), $product);
             $this->logger->error("EBAY SYNC FAILED: " . $message);
             throw new LocalizedException(__('EBAY SYNC FAILED: %1', $message));
         }
@@ -304,6 +304,44 @@ class ProductSync
     }
 
     /**
+     * When eBay says the variations do not match the group, show the values eBay holds for each.
+     *
+     * Best effort and read-only; empty for any other error or if the lookup fails.
+     *
+     * @param string $errorMessage
+     * @param Product $product
+     * @return string
+     */
+    private function describeVariationsIfRejected(string $errorMessage, Product $product): string
+    {
+        if (!preg_match('/25013|variation specifics/i', $errorMessage)) {
+            return '';
+        }
+
+        try {
+            $map = $this->decodeOfferIdMap($product->getData('ebay_sku_map'));
+            if (empty($map['group'])) {
+                return '';
+            }
+            $group = $this->ebayClient->request(
+                'sell/inventory/v1/inventory_item_group/' . rawurlencode((string)$map['group'])
+            );
+            $parts = [];
+            foreach ((array)($group['variesBy']['specifications'] ?? []) as $specification) {
+                $parts[] = 'group ' . $specification['name'] . ': ' . implode(' ; ', (array)$specification['values']);
+            }
+            foreach (array_slice((array)($map['variants'] ?? []), 0, 5) as $sku) {
+                $item = $this->ebayClient->request('sell/inventory/v1/inventory_item/' . rawurlencode((string)$sku));
+                $parts[] = 'item ' . $sku . ': ' . $this->json->serialize((array)($item['product']['aspects'] ?? []));
+            }
+
+            return $parts ? ' | Variations on eBay now - ' . implode(' / ', $parts) : '';
+        } catch (\Exception $e) {
+            return '';
+        }
+    }
+
+    /**
      * Summarise picture addresses by count and host, without printing the whole address.
      *
      * @param array $urls
@@ -368,51 +406,6 @@ class ProductSync
             'aspects' => (array)($item['product']['aspects'] ?? []),
             'imageUrls' => (array)($item['product']['imageUrls'] ?? []),
         ];
-    }
-
-    /**
-     * Replace our variation values with eBay's own wording for the same value.
-     *
-     * Magento may say 'Medium' where the listing says 'Medium (Approx 6")'; eBay requires the group and its
-     * variations to agree, and buyers should keep seeing the listing's wording. Values eBay does not know are
-     * left as they are.
-     *
-     * @param array $groupPayload From InventoryPayloadBuilder::build().
-     * @param array $ebaySpecifications The group's variesBy.specifications on eBay.
-     * @return array
-     */
-    private function useEbayValues(array $groupPayload, array $ebaySpecifications): array
-    {
-        $wording = [];
-        foreach ($ebaySpecifications as $specification) {
-            foreach ((array)($specification['values'] ?? []) as $value) {
-                $wording[(string)$specification['name']][VariantMatcher::normalise((string)$value)] = (string)$value;
-            }
-        }
-        $translate = static function (string $name, string $value) use ($wording): string {
-            return $wording[$name][VariantMatcher::normalise($value)] ?? $value;
-        };
-
-        foreach ($groupPayload['group']['variesBy']['specifications'] as &$specification) {
-            $name = (string)$specification['name'];
-            $specification['values'] = array_values(array_unique(array_map(
-                static fn($value) => $translate($name, (string)$value),
-                $specification['values']
-            )));
-        }
-        unset($specification);
-
-        foreach ($groupPayload['variants'] as &$variant) {
-            foreach ($variant['inventoryItem']['product']['aspects'] as $name => &$values) {
-                if (isset($wording[$name])) {
-                    $values = array_map(static fn($value) => $translate((string)$name, (string)$value), $values);
-                }
-            }
-            unset($values);
-        }
-        unset($variant);
-
-        return $groupPayload;
     }
 
     /**
@@ -548,13 +541,6 @@ class ProductSync
             return $this->syncAsSingleOffer($product, $categoryId);
         }
 
-        $existingGroup = [];
-        if ($adopted) {
-            // Show the variation values the way the listing already words them, e.g. 'Medium (Approx 6")'.
-            $existingGroup = $this->existingGroup($groupPayload['groupKey']);
-            $groupPayload = $this->useEbayValues($groupPayload, $existingGroup['specifications']);
-        }
-
         // 1. UPSERT EACH VARIANT'S INVENTORY ITEM FIRST - eBay rejects the group in step 2
         // if it references SKUs that don't exist as inventory items yet.
         $adoptedSkus = array_flip((array)($adopted['variants'] ?? []));
@@ -576,6 +562,7 @@ class ProductSync
         // 2. UPSERT THE INVENTORY ITEM GROUP, now that all its variant SKUs exist
         $groupKey = $groupPayload['groupKey'];
         if ($adopted) {
+            $existingGroup = $this->existingGroup($groupKey);
             // A varying aspect is described by the variations, not by the group's own specifics.
             foreach ($groupPayload['group']['variesBy']['specifications'] as $specification) {
                 unset($existingGroup['aspects'][$specification['name']]);
