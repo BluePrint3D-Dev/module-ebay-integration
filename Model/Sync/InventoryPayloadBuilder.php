@@ -124,17 +124,47 @@ class InventoryPayloadBuilder
             ];
         }
 
+        $group = [
+            'title' => $sharedInventoryItemFields['title'],
+            'description' => $sharedInventoryItemFields['description'],
+            'variesBy' => ['specifications' => $specifications],
+            'variantSKUs' => $variantSkus,
+            'imageUrls' => $sharedInventoryItemFields['imageUrls'],
+        ];
+
+        $groupAspects = $this->buildGroupAspects($sharedInventoryItemFields, $specifications);
+        if ($groupAspects) {
+            $group['aspects'] = $groupAspects;
+        }
+
         return [
             'groupKey' => $baseSku,
-            'group' => [
-                'title' => $sharedInventoryItemFields['title'],
-                'description' => $sharedInventoryItemFields['description'],
-                'variesBy' => ['specifications' => $specifications],
-                'variantSKUs' => $variantSkus,
-                'imageUrls' => $sharedInventoryItemFields['imageUrls'],
-            ],
+            'group' => $group,
             'variants' => $variants,
         ];
+    }
+
+    /**
+     * The item specifics common to every variation, for the group itself.
+     *
+     * The category's required specifics (Type, Brand ...) are checked by eBay on the group as well
+     * as on each variant. A specific that varies (Size, Colour) belongs only to the variants.
+     *
+     * @param array $sharedInventoryItemFields
+     * @param array $specifications The variesBy specifications.
+     * @return array Name => [values]
+     */
+    private function buildGroupAspects(array $sharedInventoryItemFields, array $specifications): array
+    {
+        $aspects = (array)($sharedInventoryItemFields['aspects'] ?? []);
+        if (!empty($sharedInventoryItemFields['brand']) && !isset($aspects['Brand'])) {
+            $aspects['Brand'] = [$sharedInventoryItemFields['brand']];
+        }
+        foreach ($specifications as $specification) {
+            unset($aspects[$specification['name']]);
+        }
+
+        return $aspects;
     }
 
     /**

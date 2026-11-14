@@ -133,6 +133,29 @@ class InventoryPayloadBuilderTest extends TestCase
         );
     }
 
+    public function testGroupCarriesTheSharedSpecificsAndBrandButNotTheVaryingOnes(): void
+    {
+        $dropdowns = [[
+            'title' => 'Size',
+            'values' => [['label' => 'S', 'price' => 0.0], ['label' => 'L', 'price' => 1.0]],
+        ]];
+        $result = $this->build($dropdowns, [
+            'brand' => 'FiveWishes',
+            'aspects' => ['Type' => ['Cake Topper'], 'Size' => ['Wrong'], 'Personalise' => ['Yes']],
+        ]);
+
+        $this->assertSame(
+            ['Type' => ['Cake Topper'], 'Personalise' => ['Yes'], 'Brand' => ['FiveWishes']],
+            $result['group']['aspects']
+        );
+    }
+
+    public function testGroupHasNoAspectsKeyWhenThereIsNothingShared(): void
+    {
+        $dropdowns = [['title' => 'Size', 'values' => [['label' => 'S', 'price' => 1.0]]]];
+        $this->assertArrayNotHasKey('aspects', $this->build($dropdowns)['group']);
+    }
+
     public function testBrandIsCarriedToVariantsOnlyWhenPresent(): void
     {
         $dropdowns = [['title' => 'Size', 'values' => [['label' => 'S', 'price' => 1.0]]]];
