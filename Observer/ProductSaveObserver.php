@@ -100,8 +100,9 @@ class ProductSaveObserver implements ObserverInterface
         if ($syncMode === 'realtime') {
             try {
                 $listingId = $this->productSync->syncRealTime($product);
+                $report = $this->productSync->consumeReport();
                 $this->messageManager->addSuccessMessage(
-                    __("Synced to eBay. Listing (item) ID: %1", $listingId)
+                    $report ?? __("Synced to eBay. Listing (item) ID: %1", $listingId)
                 );
             } catch (\Exception $e) {
                 $this->messageManager->addErrorMessage(__("Ebay Sync Error: %1", $e->getMessage()));

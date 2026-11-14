@@ -42,6 +42,9 @@ class InventoryPayloadBuilder
      *     'brand' (optional), 'aspects' (optional: item specifics shared by every variant)]
      * @param array $sharedOfferFields ['marketplaceId', 'categoryId', 'listingDescription', 'listingPolicies',
      *     'merchantLocationKey']
+     * @param array $adopted For a listing taken over from eBay: ['group' => group key, 'variants' => combination
+     *     key => eBay SKU, 'names' => Magento dropdown title => eBay variation name]. Its own keys, SKUs
+     *     and variation names are used instead of generated ones.
      * @return array|null Null when there are no priced dropdowns to sync.
      */
     public function build(
@@ -51,19 +54,22 @@ class InventoryPayloadBuilder
         int $qty,
         string $currency,
         array $sharedInventoryItemFields,
-        array $sharedOfferFields
+        array $sharedOfferFields,
+        array $adopted = []
     ): ?array {
         if (empty($pricedDropdowns)) {
             return null;
         }
 
         $baseSku = (string)$product->getSku();
+        $groupKey = (string)($adopted['group'] ?? $baseSku);
+        $names = (array)($adopted['names'] ?? []);
         $combinations = $this->buildCombinations($pricedDropdowns);
 
         $specifications = [];
         foreach ($pricedDropdowns as $dropdown) {
             $specifications[] = [
-                'name' => $dropdown['title'],
+                'name' => $names[$dropdown['title']] ?? $dropdown['title'],
                 'values' => array_values(array_unique(array_column($dropdown['values'], 'label'))),
             ];
         }
@@ -72,14 +78,15 @@ class InventoryPayloadBuilder
         $variants = [];
 
         foreach ($combinations as $index => $combination) {
-            $variantSku = $baseSku . '-V' . ($index + 1);
+            $comboKey = VariantMatcher::comboKey(array_map(fn ($e) => $e['value']['label'], $combination));
+            $variantSku = (string)($adopted['variants'][$comboKey] ?? $baseSku . '-V' . ($index + 1));
             $variantSkus[] = $variantSku;
 
             $priceDelta = 0.0;
             $aspects = [];
             foreach ($combination as $entry) {
                 $priceDelta += $entry['value']['price'];
-                $aspects[$entry['title']] = [$entry['value']['label']];
+                $aspects[$names[$entry['title']] ?? $entry['title']] = [$entry['value']['label']];
             }
 
             // Item specifics and the Personalization instruction are the same on every variant; the
@@ -138,7 +145,7 @@ class InventoryPayloadBuilder
         }
 
         return [
-            'groupKey' => $baseSku,
+            'groupKey' => $groupKey,
             'group' => $group,
             'variants' => $variants,
         ];

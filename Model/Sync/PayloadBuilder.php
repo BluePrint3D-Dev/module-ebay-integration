@@ -163,6 +163,10 @@ class PayloadBuilder
         }
 
         $aspects = $this->getItemSpecifics($product);
+        if ($brand !== null && !isset($aspects['Brand'])) {
+            // Also sent as a specific, so it replaces a Brand an adopted listing already carries.
+            $aspects['Brand'] = [$brand];
+        }
         // A custom item specific must fit eBay's 65-character limit; a longer summary of the product's
         // options is left off rather than rejected (or cut into nonsense).
         if ($personalizationInstructions !== null && $personalizationInstructions !== ''

@@ -15,6 +15,7 @@
 namespace BluePrint3D\EbayIntegration\Test\Unit\Model\Sync;
 
 use BluePrint3D\EbayIntegration\Model\Sync\InventoryPayloadBuilder;
+use BluePrint3D\EbayIntegration\Model\Sync\VariantMatcher;
 use Magento\Catalog\Model\Product;
 use PHPUnit\Framework\TestCase;
 
@@ -37,7 +38,7 @@ class InventoryPayloadBuilderTest extends TestCase
         return $product;
     }
 
-    private function build(array $dropdowns, array $sharedItem = []): ?array
+    private function build(array $dropdowns, array $sharedItem = [], array $adopted = []): ?array
     {
         return $this->builder->build(
             $this->product(),
@@ -52,7 +53,8 @@ class InventoryPayloadBuilderTest extends TestCase
                 'listingDescription' => 'D',
                 'listingPolicies' => ['paymentPolicyId' => '1', 'fulfillmentPolicyId' => '2', 'returnPolicyId' => '3'],
                 'merchantLocationKey' => 'LOC',
-            ]
+            ],
+            $adopted
         );
     }
 
@@ -154,6 +156,50 @@ class InventoryPayloadBuilderTest extends TestCase
     {
         $dropdowns = [['title' => 'Size', 'values' => [['label' => 'S', 'price' => 1.0]]]];
         $this->assertArrayNotHasKey('aspects', $this->build($dropdowns)['group']);
+    }
+
+    public function testAnAdoptedListingKeepsItsGroupKeyItsSkusAndItsVariationName(): void
+    {
+        $dropdowns = [[
+            'title' => 'Size',
+            'values' => [['label' => 'Medium', 'price' => 0.0], ['label' => 'Large', 'price' => 2.0]],
+        ]];
+        $adopted = [
+            'group' => 'EBAY-GROUP',
+            'variants' => [
+                VariantMatcher::comboKey(['Medium']) => 'ebay-c1',
+                VariantMatcher::comboKey(['Large']) => 'ebay-c2',
+            ],
+            'names' => ['Size' => 'Size (Width)'],
+        ];
+        $shared = ['brand' => 'FiveWishes', 'aspects' => ['Type' => ['Cake Topper']]];
+        $result = $this->build($dropdowns, $shared, $adopted);
+
+        $this->assertSame('EBAY-GROUP', $result['groupKey']);
+        $this->assertSame(['ebay-c1', 'ebay-c2'], $result['group']['variantSKUs']);
+        $this->assertSame(
+            [['name' => 'Size (Width)', 'values' => ['Medium', 'Large']]],
+            $result['group']['variesBy']['specifications']
+        );
+        $this->assertSame(
+            ['Size (Width)' => ['Large'], 'Type' => ['Cake Topper']],
+            $result['variants'][1]['inventoryItem']['product']['aspects']
+        );
+        $this->assertSame('ebay-c2', $result['variants'][1]['offer']['sku']);
+        $this->assertSame('12.00', $result['variants'][1]['offer']['pricingSummary']['price']['value']);
+        $this->assertArrayNotHasKey('Size (Width)', $result['group']['aspects']);
+    }
+
+    public function testACombinationNewSinceAdoptionGetsAGeneratedSkuAmongTheAdoptedOnes(): void
+    {
+        $dropdowns = [[
+            'title' => 'Size',
+            'values' => [['label' => 'Medium', 'price' => 0.0], ['label' => 'Huge', 'price' => 5.0]],
+        ]];
+        $adopted = ['group' => 'G', 'variants' => [VariantMatcher::comboKey(['Medium']) => 'ebay-c1'], 'names' => []];
+
+        $result = $this->build($dropdowns, [], $adopted);
+        $this->assertSame(['ebay-c1', 'TOP-1-V2'], $result['group']['variantSKUs']);
     }
 
     public function testBrandIsCarriedToVariantsOnlyWhenPresent(): void

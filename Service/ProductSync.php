@@ -93,6 +93,16 @@ class ProductSync
     protected $requiredAspects;
 
     /**
+     * @var ListingAdopter
+     */
+    protected $listingAdopter;
+
+    /**
+     * @var string|null Message about what the last sync did when it was not an ordinary sync.
+     */
+    private $report;
+
+    /**
      * ProductSync constructor.
      *
      * @param EbayClient $ebayClient
@@ -106,6 +116,7 @@ class ProductSync
      * @param Json $json
      * @param ErrorHint $errorHint
      * @param RequiredAspects $requiredAspects
+     * @param ListingAdopter $listingAdopter
      */
     public function __construct(
         EbayClient $ebayClient,
@@ -118,7 +129,8 @@ class ProductSync
         StockRegistryInterface $stockRegistry,
         Json $json,
         ErrorHint $errorHint,
-        RequiredAspects $requiredAspects
+        RequiredAspects $requiredAspects,
+        ListingAdopter $listingAdopter
     ) {
         $this->ebayClient = $ebayClient;
         $this->scopeConfig = $scopeConfig;
@@ -131,6 +143,7 @@ class ProductSync
         $this->json = $json;
         $this->errorHint = $errorHint;
         $this->requiredAspects = $requiredAspects;
+        $this->listingAdopter = $listingAdopter;
     }
 
     /**
@@ -152,6 +165,10 @@ class ProductSync
         try {
             $pricedDropdowns = $this->customOptionManager->extractPricedDropdowns($product);
 
+            if ($this->needsAdoption($product)) {
+                return $this->adoptListing($product, $pricedDropdowns);
+            }
+
             if (!empty($pricedDropdowns)) {
                 return $this->syncAsVariationGroup($product, $categoryId, $pricedDropdowns);
             }
@@ -166,6 +183,119 @@ class ProductSync
     }
 
     /**
+     * Whether the product points at an eBay listing the module did not create and has not taken over yet.
+     *
+     * A listing ID without an offer ID can only mean someone pasted an existing eBay item number into
+     * the product; listings the module publishes always get their offer ID stored first.
+     *
+     * @param Product $product
+     * @return bool
+     */
+    public function needsAdoption(Product $product): bool
+    {
+        return trim((string)$product->getData('ebay_listing_id')) !== ''
+            && trim((string)$product->getData('ebay_offer_id')) === '';
+    }
+
+    /**
+     * What the last sync did when it was not an ordinary one, such as taking over a listing.
+     *
+     * Returned once, then cleared.
+     *
+     * @return string|null
+     */
+    public function consumeReport(): ?string
+    {
+        $report = $this->report;
+        $this->report = null;
+
+        return $report;
+    }
+
+    /**
+     * Take over an existing eBay listing.
+     *
+     * Converts it, works out which eBay SKU is which option combination, and remembers that. Pushes
+     * nothing of Magento's data yet; the next save does that.
+     *
+     * The raw migration result is stored before matching so that, if the variations do not match, fixing
+     * the Magento options and saving again does not ask eBay to convert the listing a second time.
+     *
+     * @param Product $product
+     * @param array $pricedDropdowns
+     * @return string
+     * @throws LocalizedException
+     */
+    private function adoptListing(Product $product, array $pricedDropdowns)
+    {
+        $listingId = trim((string)$product->getData('ebay_listing_id'));
+        $migrated = (array)($this->decodeOfferIdMap($product->getData('ebay_sku_map'))['migrated'] ?? []);
+
+        if (!$migrated) {
+            $migrated = $this->listingAdopter->migrate($listingId);
+            $this->productAction->updateAttributes(
+                [$product->getId()],
+                ['ebay_sku_map' => $this->json->serialize(['migrated' => $migrated])],
+                0
+            );
+        }
+
+        $result = $this->listingAdopter->resolve($migrated, $pricedDropdowns);
+
+        $offerValue = isset($result['map']['single'])
+            ? (string)reset($migrated)
+            : $this->json->serialize($migrated);
+        $this->productAction->updateAttributes(
+            [$product->getId()],
+            ['ebay_sku_map' => $this->json->serialize($result['map']), 'ebay_offer_id' => $offerValue],
+            0
+        );
+
+        $this->report = (string)__(
+            'Took over eBay listing %1 (%2 variant(s) matched). Its item specifics were kept and nothing else '
+            . 'was changed. Save the product again to bring the listing up to date from Magento.',
+            $listingId,
+            $result['variants']
+        );
+
+        return $listingId;
+    }
+
+    /**
+     * The common item specifics an eBay variation group already has.
+     *
+     * @param string $groupKey
+     * @return array
+     */
+    private function existingGroupAspects(string $groupKey): array
+    {
+        try {
+            $group = $this->ebayClient->request('sell/inventory/v1/inventory_item_group/' . rawurlencode($groupKey));
+        } catch (\Exception $e) {
+            return [];
+        }
+
+        return (array)($group['aspects'] ?? []);
+    }
+
+    /**
+     * The item specifics a listing already has on eBay, so an update can add to them instead of wiping them.
+     *
+     * @param string $sku
+     * @return array
+     */
+    private function existingItemAspects(string $sku): array
+    {
+        try {
+            $item = $this->ebayClient->request('sell/inventory/v1/inventory_item/' . rawurlencode($sku));
+        } catch (\Exception $e) {
+            return [];
+        }
+
+        return (array)($item['product']['aspects'] ?? []);
+    }
+
+    /**
      * Sync a product with no priced dropdowns as one plain SKU/inventory item/offer.
      *
      * @param Product $product
@@ -175,16 +305,24 @@ class ProductSync
      */
     private function syncAsSingleOffer(Product $product, string $categoryId)
     {
-        $sku = (string)$product->getSku();
+        $skuMap = $this->decodeOfferIdMap($product->getData('ebay_sku_map'));
+        $adoptedSku = isset($skuMap['single']) ? (string)$skuMap['single'] : null;
+        $sku = $adoptedSku ?? (string)$product->getSku();
         $marketplaceId = $this->scopeConfig->getValue('ebay_integration/api/marketplace_id') ?: 'EBAY_GB';
 
         // 1. UPSERT INVENTORY ITEM - PUT is a full create-or-replace, no branching needed.
         $personalization = $this->customOptionManager->extractPersonalizationInstructions($product);
         $inventoryItem = $this->payloadBuilder->buildInventoryItem($product, $personalization);
+        if ($adoptedSku !== null) {
+            // A taken-over listing keeps the specifics it already has; ours win where the names clash.
+            $inventoryItem['product']['aspects'] = ($inventoryItem['product']['aspects'] ?? [])
+                + $this->existingItemAspects($sku);
+        }
         $this->ebayClient->request('sell/inventory/v1/inventory_item/' . rawurlencode($sku), 'PUT', $inventoryItem);
 
         // 2. CREATE OR UPDATE OFFER
         $offerPayload = $this->payloadBuilder->buildOffer($product, $categoryId);
+        $offerPayload['sku'] = $sku;
         $storedOfferId = $product->getData('ebay_offer_id');
         // Guard against a leftover JSON offer-ID map from a previous variation-group
         // sync (e.g. the priced dropdowns were since removed from the product).
@@ -248,6 +386,9 @@ class ProductSync
             'merchantLocationKey' => $prototypeOffer['merchantLocationKey'],
         ];
 
+        $skuMap = $this->decodeOfferIdMap($product->getData('ebay_sku_map'));
+        $adopted = isset($skuMap['group']) ? $skuMap : [];
+
         $groupPayload = $this->inventoryPayloadBuilder->build(
             $product,
             $pricedDropdowns,
@@ -255,7 +396,8 @@ class ProductSync
             $qty,
             $prototypeOffer['pricingSummary']['price']['currency'],
             $sharedInventoryItemFields,
-            $sharedOfferFields
+            $sharedOfferFields,
+            $adopted
         );
 
         if (!$groupPayload) {
@@ -264,7 +406,13 @@ class ProductSync
 
         // 1. UPSERT EACH VARIANT'S INVENTORY ITEM FIRST - eBay rejects the group in step 2
         // if it references SKUs that don't exist as inventory items yet.
+        $adoptedSkus = array_flip((array)($adopted['variants'] ?? []));
         foreach ($groupPayload['variants'] as $variant) {
+            if (isset($adoptedSkus[$variant['sku']])) {
+                // A taken-over variant keeps the specifics it already has; ours win where the names clash.
+                $ours = $variant['inventoryItem']['product']['aspects'] ?? [];
+                $variant['inventoryItem']['product']['aspects'] = $ours + $this->existingItemAspects($variant['sku']);
+            }
             $this->ebayClient->request(
                 'sell/inventory/v1/inventory_item/' . rawurlencode($variant['sku']),
                 'PUT',
@@ -274,6 +422,10 @@ class ProductSync
 
         // 2. UPSERT THE INVENTORY ITEM GROUP, now that all its variant SKUs exist
         $groupKey = $groupPayload['groupKey'];
+        if ($adopted) {
+            $groupPayload['group']['aspects'] = ($groupPayload['group']['aspects'] ?? [])
+                + $this->existingGroupAspects($groupKey);
+        }
         $this->putInventoryItemGroup($groupKey, $groupPayload['group'], $prototypeOffer['listingDescription']);
 
         // 3. CREATE OR UPDATE EACH VARIANT'S OFFER
