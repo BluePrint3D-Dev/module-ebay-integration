@@ -24,6 +24,7 @@ use Psr\Log\LoggerInterface;
 use BluePrint3D\EbayIntegration\Model\Sync\PayloadBuilder;
 use BluePrint3D\EbayIntegration\Model\Sync\ErrorHint;
 use BluePrint3D\EbayIntegration\Model\Sync\InventoryPayloadBuilder;
+use BluePrint3D\EbayIntegration\Model\Sync\VariantMatcher;
 
 /**
  * Class ProductSync
@@ -409,6 +410,50 @@ class ProductSync
     }
 
     /**
+     * Keep the live listing's wording for a variation value that differs from Magento's only in punctuation.
+     *
+     * eBay compares the values we send with the variations of the live listing and refuses a renamed one
+     * ('Approx.' against 'Approx' is enough). Values that really differ come from Magento unchanged.
+     *
+     * @param array $groupPayload From InventoryPayloadBuilder::build().
+     * @param array $liveSpecifications The group's variesBy.specifications on eBay.
+     * @return array
+     */
+    private function useLiveValues(array $groupPayload, array $liveSpecifications): array
+    {
+        $wording = [];
+        foreach ($liveSpecifications as $specification) {
+            foreach ((array)($specification['values'] ?? []) as $value) {
+                $wording[(string)$specification['name']][VariantMatcher::normalise((string)$value)] = (string)$value;
+            }
+        }
+        $translate = static function (string $name, string $value) use ($wording): string {
+            return $wording[$name][VariantMatcher::normalise($value)] ?? $value;
+        };
+
+        foreach ($groupPayload['group']['variesBy']['specifications'] as &$specification) {
+            $name = (string)$specification['name'];
+            $specification['values'] = array_values(array_unique(array_map(
+                static fn($value) => $translate($name, (string)$value),
+                $specification['values']
+            )));
+        }
+        unset($specification);
+
+        foreach ($groupPayload['variants'] as &$variant) {
+            foreach ($variant['inventoryItem']['product']['aspects'] as $name => &$values) {
+                if (isset($wording[$name])) {
+                    $values = array_map(static fn($value) => $translate((string)$name, (string)$value), $values);
+                }
+            }
+            unset($values);
+        }
+        unset($variant);
+
+        return $groupPayload;
+    }
+
+    /**
      * Apply what an adopted item already has: its specifics under ours, and its own pictures.
      *
      * @param array $product The inventory item's product section.
@@ -541,6 +586,12 @@ class ProductSync
             return $this->syncAsSingleOffer($product, $categoryId);
         }
 
+        $existingGroup = [];
+        if ($adopted) {
+            $existingGroup = $this->existingGroup($groupPayload['groupKey']);
+            $groupPayload = $this->useLiveValues($groupPayload, $existingGroup['specifications']);
+        }
+
         // 1. UPSERT EACH VARIANT'S INVENTORY ITEM FIRST - eBay rejects the group in step 2
         // if it references SKUs that don't exist as inventory items yet.
         $adoptedSkus = array_flip((array)($adopted['variants'] ?? []));
@@ -562,7 +613,6 @@ class ProductSync
         // 2. UPSERT THE INVENTORY ITEM GROUP, now that all its variant SKUs exist
         $groupKey = $groupPayload['groupKey'];
         if ($adopted) {
-            $existingGroup = $this->existingGroup($groupKey);
             // A varying aspect is described by the variations, not by the group's own specifics.
             foreach ($groupPayload['group']['variesBy']['specifications'] as $specification) {
                 unset($existingGroup['aspects'][$specification['name']]);
