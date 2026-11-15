@@ -45,6 +45,17 @@ class EbayCustomOptionManager
     private const MAX_VARIATION_PROPERTIES = 2;
 
     /**
+     * A dropdown without a price change becomes a variation only while it stays this short; longer
+     * lists multiply the listing's rows too fast and stay in the personalization text instead.
+     */
+    private const MAX_UNPRICED_VALUES = 10;
+
+    /**
+     * eBay allows at most 250 variations (value combinations) in one listing.
+     */
+    private const MAX_VARIATION_COMBINATIONS = 250;
+
+    /**
      * @var ScopeConfigInterface
      */
     protected $scopeConfig;
@@ -106,11 +117,11 @@ class EbayCustomOptionManager
     public function extractPersonalizationInstructions(Product $product): ?string
     {
         $handlingMode = $this->scopeConfig->getValue('ebay_integration/sync_settings/unsupported_options') ?: 'strict';
-        $variationSyncAvailable = $this->isVariationSyncAvailable();
+        $variations = $this->selectVariationOptions($product);
         $parts = [];
 
-        foreach ($this->getNormalizedOptions($product) as $option) {
-            if ($variationSyncAvailable && $this->isPricedDropdown($option)) {
+        foreach ($this->getNormalizedOptions($product) as $index => $option) {
+            if (isset($variations[$index])) {
                 continue;
             }
 
@@ -139,9 +150,9 @@ class EbayCustomOptionManager
     }
 
     /**
-     * Extract dropdown/radio options that have a price on at least one value, for
-     * syncing as eBay Variations (which support per-value pricing, unlike Personalization
-     * text). Capped at MAX_VARIATION_PROPERTIES.
+     * Extract the dropdown/radio options that sync as eBay Variations: those with a price on at least
+     * one value (variations support per-value pricing, unlike Personalization text) plus
+     * dropdowns with a few unpriced choices. Capped at MAX_VARIATION_PROPERTIES.
      *
      * Pro feature - returns empty on the free tier, see isVariationSyncAvailable().
      *
@@ -151,27 +162,9 @@ class EbayCustomOptionManager
      */
     public function extractPricedDropdowns(Product $product): array
     {
-        if (!$this->isVariationSyncAvailable()) {
-            return [];
-        }
+        $dropdowns = [];
 
-        $handlingMode = $this->scopeConfig->getValue('ebay_integration/sync_settings/unsupported_options') ?: 'strict';
-        $pricedDropdowns = [];
-
-        foreach ($this->getNormalizedOptions($product) as $option) {
-            if (!$this->isPricedDropdown($option)) {
-                continue;
-            }
-
-            if (count($pricedDropdowns) >= self::MAX_VARIATION_PROPERTIES) {
-                $this->handleUnsupported(
-                    "eBay Variations are limited to " . self::MAX_VARIATION_PROPERTIES
-                    . " price-adding dropdowns per listing here (extra dropdown: \"{$option['title']}\").",
-                    $handlingMode
-                );
-                continue;
-            }
-
+        foreach ($this->selectVariationOptions($product) as $option) {
             $values = [];
             $usedLabels = [];
             foreach ($option['values'] as $val) {
@@ -184,11 +177,139 @@ class EbayCustomOptionManager
             }
 
             if (!empty($values)) {
-                $pricedDropdowns[] = ['title' => mb_substr($option['title'], 0, 50), 'values' => $values];
+                $dropdowns[] = ['title' => mb_substr($option['title'], 0, 50), 'values' => $values];
             }
         }
 
-        return $pricedDropdowns;
+        return $dropdowns;
+    }
+
+    /**
+     * Pick the options that become eBay variations, keyed by their position in the normalized list.
+     *
+     * Dropdowns that add to the price come first, then dropdowns with a handful of choices and
+     * no price change (a message or colour choice), as far as the property and combination limits allow.
+     * Everything else stays in the personalization text.
+     *
+     * @param Product $product
+     * @return array Position => normalized option
+     * @throws LocalizedException
+     */
+    private function selectVariationOptions(Product $product): array
+    {
+        if (!$this->isVariationSyncAvailable()) {
+            return [];
+        }
+
+        $handlingMode = $this->scopeConfig->getValue('ebay_integration/sync_settings/unsupported_options') ?: 'strict';
+        $options = $this->getNormalizedOptions($product);
+        $selected = [];
+
+        foreach ($options as $index => $option) {
+            if (!$this->isPricedDropdown($option)) {
+                continue;
+            }
+
+            if (count($selected) >= self::MAX_VARIATION_PROPERTIES) {
+                $this->handleUnsupported(
+                    "eBay Variations are limited to " . self::MAX_VARIATION_PROPERTIES
+                    . " dropdowns per listing here (extra dropdown: \"{$option['title']}\").",
+                    $handlingMode
+                );
+                continue;
+            }
+            $selected[$index] = $option;
+        }
+
+        foreach ($options as $index => $option) {
+            if (count($selected) >= self::MAX_VARIATION_PROPERTIES) {
+                break;
+            }
+            if (!isset($selected[$index]) && $this->isSmallChoice($option)) {
+                $selected[$index] = $option;
+            }
+        }
+
+        ksort($selected);
+
+        return $this->withinCombinationLimit($selected, $handlingMode);
+    }
+
+    /**
+     * Drop the last choice-only dropdowns while the value combinations exceed eBay's limit.
+     *
+     * A price-adding dropdown is never dropped silently: if those alone are too many, the unsupported
+     * handling applies.
+     *
+     * @param array $selected Position => normalized option
+     * @param string $mode
+     * @return array
+     * @throws LocalizedException
+     */
+    private function withinCombinationLimit(array $selected, string $mode): array
+    {
+        while ($this->countCombinations($selected) > self::MAX_VARIATION_COMBINATIONS) {
+            $drop = null;
+            foreach ($selected as $index => $option) {
+                if (!$this->isPricedDropdown($option)) {
+                    $drop = $index;
+                }
+            }
+            if ($drop === null) {
+                $this->handleUnsupported(
+                    'The options would make ' . $this->countCombinations($selected) . ' variations; eBay allows '
+                    . self::MAX_VARIATION_COMBINATIONS . '.',
+                    $mode
+                );
+                break;
+            }
+            unset($selected[$drop]);
+        }
+
+        return $selected;
+    }
+
+    /**
+     * Number of value combinations the given dropdowns multiply out to.
+     *
+     * @param array $options
+     * @return int
+     */
+    private function countCombinations(array $options): int
+    {
+        $total = 1;
+        foreach ($options as $option) {
+            $total *= max(1, count($this->valueTitles($option)));
+        }
+
+        return $total;
+    }
+
+    /**
+     * The option's non-empty value titles.
+     *
+     * @param array $option
+     * @return string[]
+     */
+    private function valueTitles(array $option): array
+    {
+        return array_values(array_filter(array_unique(array_column($option['values'], 'title')), 'strlen'));
+    }
+
+    /**
+     * A dropdown/radio with a few choices, none of which changes the price.
+     *
+     * @param array $option
+     * @return bool
+     */
+    private function isSmallChoice(array $option): bool
+    {
+        if (!in_array($option['type'], ['drop_down', 'radio'], true)) {
+            return false;
+        }
+        $count = count($this->valueTitles($option));
+
+        return $count >= 2 && $count <= self::MAX_UNPRICED_VALUES;
     }
 
     /**

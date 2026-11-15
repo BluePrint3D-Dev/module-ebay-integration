@@ -172,10 +172,79 @@ class EbayCustomOptionManagerTest extends TestCase
         );
     }
 
-    public function testDropdownWithNoPriceIsNotAVariation(): void
+    public function testSmallDropdownWithNoPriceIsAVariationOnPro(): void
+    {
+        $product = $this->product([
+            $this->option('drop_down', 'Size', true, [['S', 0], ['L', 2.0]]),
+            $this->option('drop_down', 'Message', true, [['Happy Birthday', 0], ['Congratulations', 0]]),
+            $this->option('field', 'Name', true),
+        ]);
+        $manager = $this->manager(true);
+
+        $this->assertSame(['Size', 'Message'], array_column($manager->extractPricedDropdowns($product), 'title'));
+        $this->assertSame('Name', $manager->extractPersonalizationInstructions($product));
+    }
+
+    public function testUnpricedDropdownStaysInTextOnFreeTier(): void
     {
         $product = $this->product([$this->option('drop_down', 'Colour', true, [['Red', 0], ['Blue', 0]])]);
+
+        $this->assertSame([], $this->manager(false)->extractPricedDropdowns($product));
+        $this->assertSame('Colour (Red/Blue)', $this->manager(false)->extractPersonalizationInstructions($product));
+    }
+
+    public function testLongUnpricedListStaysInText(): void
+    {
+        $values = array_map(fn ($i) => ['Choice ' . $i, 0], range(1, 11));
+        $product = $this->product([$this->option('drop_down', 'Pick', true, $values)]);
+
         $this->assertSame([], $this->manager(true)->extractPricedDropdowns($product));
+        $this->assertNotNull($this->manager(true)->extractPersonalizationInstructions($product));
+    }
+
+    public function testSingleChoiceDropdownIsNotAVariation(): void
+    {
+        $product = $this->product([$this->option('drop_down', 'Only', true, [['One', 0]])]);
+
+        $this->assertSame([], $this->manager(true)->extractPricedDropdowns($product));
+    }
+
+    public function testPricedDropdownsTakeThePlacesBeforeUnpricedOnes(): void
+    {
+        $product = $this->product([
+            $this->option('drop_down', 'Message', true, [['A', 0], ['B', 0]]),
+            $this->option('drop_down', 'Size', true, [['S', 0], ['L', 2.0]]),
+            $this->option('drop_down', 'Colour', true, [['Red', 0], ['Blue', 1.0]]),
+        ]);
+        $manager = $this->manager(true);
+
+        $this->assertSame(['Size', 'Colour'], array_column($manager->extractPricedDropdowns($product), 'title'));
+        $this->assertSame('Message (A/B)', $manager->extractPersonalizationInstructions($product));
+    }
+
+    public function testChoiceOnlyDropdownIsDroppedWhenCombinationsExceedEbayLimit(): void
+    {
+        $many = array_map(fn ($i) => ['Size ' . $i, $i], range(1, 30));
+        $ten = array_map(fn ($i) => ['Msg ' . $i, 0], range(1, 10));
+        $product = $this->product([
+            $this->option('drop_down', 'Size', true, $many),
+            $this->option('drop_down', 'Message', true, $ten),
+        ]);
+
+        $this->assertSame(['Size'], array_column($this->manager(true)->extractPricedDropdowns($product), 'title'));
+    }
+
+    public function testPricedDropdownsOverCombinationLimitThrowInStrictMode(): void
+    {
+        $this->mode = 'strict';
+        $values = array_map(fn ($i) => ['V' . $i, $i], range(1, 20));
+        $product = $this->product([
+            $this->option('drop_down', 'One', true, $values),
+            $this->option('drop_down', 'Two', true, $values),
+        ]);
+
+        $this->expectException(LocalizedException::class);
+        $this->manager(true)->extractPricedDropdowns($product);
     }
 
     public function testThirdPricedDropdownIsDroppedInLenientMode(): void
