@@ -385,6 +385,22 @@ class PayloadBuilderTest extends TestCase
         $this->assertSame([], $item['product']['imageUrls']);
     }
 
+    public function testIncompleteSetupNamesWhatIsMissing(): void
+    {
+        $this->config = ['ebay_integration/listing_defaults/payment_policy_id' => 'P'];
+
+        try {
+            $this->builder()->buildOffer($this->product(), '183341');
+            $this->fail('Expected the incomplete setup to be refused');
+        } catch (LocalizedException $e) {
+            $this->assertStringContainsString(
+                'Fulfillment (shipping) policy, Return policy, Inventory Location',
+                $e->getMessage()
+            );
+            $this->assertStringNotContainsString('Payment policy', $e->getMessage());
+        }
+    }
+
     public function testOfferRequiresAllListingDefaults(): void
     {
         $this->fullPolicies();

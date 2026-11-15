@@ -246,10 +246,10 @@ class PayloadBuilder
 
         $missing = [];
         foreach ([
-            'a Payment policy' => $paymentPolicyId,
-            'a Fulfillment (shipping) policy' => $fulfillmentPolicyId,
-            'a Return policy' => $returnPolicyId,
-            'an Inventory Location' => $merchantLocationKey,
+            'Payment policy' => $paymentPolicyId,
+            'Fulfillment (shipping) policy' => $fulfillmentPolicyId,
+            'Return policy' => $returnPolicyId,
+            'Inventory Location' => $merchantLocationKey,
         ] as $name => $value) {
             if (!$value) {
                 $missing[] = $name;
@@ -258,8 +258,8 @@ class PayloadBuilder
         if ($missing) {
             throw new LocalizedException(
                 __(
-                    'Setup is not finished: no %1 is selected. Choose it under eBay Integration > Listing '
-                    . 'Defaults (run "Sync from eBay" first if the list is empty).',
+                    'Setup is not finished. Still to choose under eBay Integration > Listing Defaults: %1 '
+                    . '(run "Sync from eBay" first if the list is empty).',
                     implode(', ', $missing)
                 )
             );
