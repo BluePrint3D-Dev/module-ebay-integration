@@ -22,7 +22,7 @@ use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Serialize\Serializer\Json;
 use Psr\Log\LoggerInterface;
 use BluePrint3D\EbayIntegration\Model\Sync\PayloadBuilder;
-use BluePrint3D\EbayIntegration\Model\Sync\ErrorHint;
+use BluePrint3D\EbayIntegration\Model\Sync\ErrorTranslator;
 use BluePrint3D\EbayIntegration\Model\Sync\InventoryPayloadBuilder;
 use BluePrint3D\EbayIntegration\Model\Sync\VariantMatcher;
 
@@ -84,9 +84,9 @@ class ProductSync
     protected $json;
 
     /**
-     * @var ErrorHint
+     * @var ErrorTranslator
      */
-    protected $errorHint;
+    protected $errorTranslator;
 
     /**
      * @var RequiredAspects
@@ -115,7 +115,7 @@ class ProductSync
      * @param InventoryPayloadBuilder $inventoryPayloadBuilder
      * @param StockRegistryInterface $stockRegistry
      * @param Json $json
-     * @param ErrorHint $errorHint
+     * @param ErrorTranslator $errorTranslator
      * @param RequiredAspects $requiredAspects
      * @param ListingAdopter $listingAdopter
      */
@@ -129,7 +129,7 @@ class ProductSync
         InventoryPayloadBuilder $inventoryPayloadBuilder,
         StockRegistryInterface $stockRegistry,
         Json $json,
-        ErrorHint $errorHint,
+        ErrorTranslator $errorTranslator,
         RequiredAspects $requiredAspects,
         ListingAdopter $listingAdopter
     ) {
@@ -142,7 +142,7 @@ class ProductSync
         $this->inventoryPayloadBuilder = $inventoryPayloadBuilder;
         $this->stockRegistry = $stockRegistry;
         $this->json = $json;
-        $this->errorHint = $errorHint;
+        $this->errorTranslator = $errorTranslator;
         $this->requiredAspects = $requiredAspects;
         $this->listingAdopter = $listingAdopter;
     }
@@ -156,11 +156,34 @@ class ProductSync
      */
     public function syncRealTime(Product $product)
     {
+        try {
+            $listingId = $this->runSync($product);
+        } catch (\Exception $e) {
+            $this->recordResult($product, 'FAILED: ' . $e->getMessage());
+            throw $e;
+        }
+        $this->recordResult($product, 'OK: ' . ($this->report ?: 'synced to eBay.'));
+
+        return $listingId;
+    }
+
+    /**
+     * Run the sync and turn any failure into a plain-English message, keeping the raw detail in the log.
+     *
+     * @param Product $product
+     * @return string|int|null
+     * @throws LocalizedException
+     */
+    private function runSync(Product $product)
+    {
+        $label = 'eBay sync failed for ' . $product->getSku() . ': ';
         $categoryId = $this->payloadBuilder->getEbayCategoryId($product);
         if (!$categoryId) {
-            throw new LocalizedException(
-                __('No eBay Category mapped for product: %1 (set it on the product\'s category).', $product->getSku())
-            );
+            throw new LocalizedException(__(
+                '%1this product has no eBay category. Open its Magento category (for example Cake Toppers) and '
+                . 'fill in "eBay Category ID", then save again.',
+                $label
+            ));
         }
 
         try {
@@ -176,12 +199,47 @@ class ProductSync
 
             return $this->syncAsSingleOffer($product, $categoryId);
         } catch (\Exception $e) {
-            $message = $this->errorHint->explain($e->getMessage())
-                . $this->requiredAspects->describeIfMissing($e->getMessage(), $categoryId)
-                . $this->describePicturesIfRejected($e->getMessage(), $product)
-                . $this->describeVariationsIfRejected($e->getMessage(), $product);
-            $this->logger->error("EBAY SYNC FAILED: " . $message);
-            throw new LocalizedException(__('EBAY SYNC FAILED: %1', $message));
+            $raw = $e->getMessage();
+            $extra = $this->requiredAspects->describeIfMissing($raw, $categoryId);
+            $translated = $this->errorTranslator->translate($raw);
+            $this->logger->error(
+                'EBAY SYNC FAILED [' . ($translated['code'] ?? 'own') . '] SKU ' . $product->getSku() . ': ' . $raw
+                . $extra
+                . $this->describePicturesIfRejected($raw, $product)
+                . $this->describeVariationsIfRejected($raw, $product)
+            );
+
+            $text = $translated['text'];
+            if ($translated['code'] === 'EBAY-25002' && $extra !== '') {
+                $text .= ' (' . ltrim($extra, ' |') . ')';
+            }
+            $ref = $translated['code'] !== null
+                ? ' (Reference ' . $translated['code'] . '; full details are in var/log/system.log.)'
+                : '';
+
+            throw new LocalizedException(__('%1%2%3', $label, $text, $ref));
+        }
+    }
+
+    /**
+     * Remember how the last sync went on the product, for the eBay tab.
+     *
+     * Best effort: a failure to record never hides the sync's own outcome.
+     *
+     * @param Product $product
+     * @param string $result
+     * @return void
+     */
+    private function recordResult(Product $product, string $result): void
+    {
+        try {
+            $this->productAction->updateAttributes(
+                [$product->getId()],
+                ['ebay_last_sync' => gmdate('d M Y H:i') . ' UTC - ' . mb_substr($result, 0, 2000)],
+                0
+            );
+        } catch (\Exception $e) {
+            $this->logger->warning('EBAY SYNC: could not record the sync result: ' . $e->getMessage());
         }
     }
 

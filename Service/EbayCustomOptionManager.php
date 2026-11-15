@@ -139,8 +139,9 @@ class EbayCustomOptionManager
 
         if (mb_strlen($instructions) > self::PERSONALIZATION_CHAR_LIMIT) {
             $this->handleUnsupported(
-                "Personalization instructions exceed eBay's " . self::PERSONALIZATION_CHAR_LIMIT
-                . "-character limit once all custom options are combined (built: \"{$instructions}\").",
+                "The product's options are too long for eBay's " . self::PERSONALIZATION_CHAR_LIMIT
+                . "-character personalisation text once combined (built: \"{$instructions}\"). Shorten the "
+                . "option names.",
                 $handlingMode
             );
             $instructions = rtrim(mb_substr($instructions, 0, self::PERSONALIZATION_CHAR_LIMIT - 1)) . '…';
@@ -522,7 +523,11 @@ class EbayCustomOptionManager
     {
         if ($mode === 'strict') {
             throw new LocalizedException(
-                __("EBAY SYNC ABORTED: %1 (Set handling to 'Lenient' in settings to bypass).", $message)
+                __(
+                    "eBay sync stopped: %1 To sync anyway, set Unsupported Options Handling to Lenient under "
+                    . "eBay Integration > Product Sync Settings; the options that do not fit are then left out.",
+                    $message
+                )
             );
         } else {
             $this->logger->warning("EBAY SYNC LENIENT MODE STRIPPED/TRUNCATED: " . $message);

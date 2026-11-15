@@ -244,12 +244,23 @@ class PayloadBuilder
         $returnPolicyId = $this->scopeConfig->getValue('ebay_integration/listing_defaults/return_policy_id');
         $merchantLocationKey = $this->scopeConfig->getValue('ebay_integration/listing_defaults/merchant_location_key');
 
-        if (!$paymentPolicyId || !$fulfillmentPolicyId || !$returnPolicyId || !$merchantLocationKey) {
+        $missing = [];
+        foreach ([
+            'a Payment policy' => $paymentPolicyId,
+            'a Fulfillment (shipping) policy' => $fulfillmentPolicyId,
+            'a Return policy' => $returnPolicyId,
+            'an Inventory Location' => $merchantLocationKey,
+        ] as $name => $value) {
+            if (!$value) {
+                $missing[] = $name;
+            }
+        }
+        if ($missing) {
             throw new LocalizedException(
                 __(
-                    'eBay Listing Defaults are incomplete - Payment/Fulfillment/Return Policy and '
-                    . 'Inventory Location must all be selected under eBay Integration > Listing Defaults '
-                    . 'before any product can sync.'
+                    'Setup is not finished: no %1 is selected. Choose it under eBay Integration > Listing '
+                    . 'Defaults (run "Sync from eBay" first if the list is empty).',
+                    implode(', ', $missing)
                 )
             );
         }
