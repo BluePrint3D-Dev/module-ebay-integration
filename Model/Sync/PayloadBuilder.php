@@ -380,7 +380,55 @@ class PayloadBuilder
     {
         $desc = (string)($product->getDescription() ?: $product->getName());
 
-        return $this->descriptionSanitizer->sanitize($desc);
+        return $this->descriptionSanitizer->sanitize($this->withPersonalisationNote($product, $desc));
+    }
+
+    /**
+     * The note telling buyers what to type in eBay's personalisation box.
+     *
+     * The product's own note wins. Otherwise the store default applies to personalisable products,
+     * those whose item specifics say Personalise = Yes.
+     *
+     * @param Product $product
+     * @return string Empty when there is no note.
+     */
+    public function getPersonalisationNote(Product $product): string
+    {
+        $note = trim((string)$product->getData('ebay_personalisation_note'));
+        if ($note !== '') {
+            return $note;
+        }
+
+        foreach ($this->getItemSpecifics($product) as $name => $values) {
+            $value = (string)(((array)$values)[0] ?? '');
+            if (preg_match('/^personali[sz]e$/i', (string)$name) && strcasecmp(trim($value), 'yes') === 0) {
+                return trim((string)$this->scopeConfig->getValue(
+                    'ebay_integration/sync_settings/default_personalisation_note'
+                ));
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Put the personalisation note, as its own paragraph, in front of a description.
+     *
+     * @param Product $product
+     * @param string $description
+     * @return string
+     */
+    private function withPersonalisationNote(Product $product, string $description): string
+    {
+        $note = $this->getPersonalisationNote($product);
+        if ($note === '') {
+            return $description;
+        }
+
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction -- plain escaping; no Escaper is injected here
+        $safe = nl2br(htmlspecialchars($note, ENT_QUOTES, 'UTF-8'), false);
+
+        return '<p><strong>Personalisation:</strong> ' . $safe . '</p>' . $description;
     }
 
     /**
@@ -392,7 +440,7 @@ class PayloadBuilder
     private function formatItemDescription(Product $product): string
     {
         $text = $this->descriptionSanitizer->toPlainText(
-            (string)($product->getDescription() ?: $product->getName()),
+            $this->withPersonalisationNote($product, (string)($product->getDescription() ?: $product->getName())),
             self::ITEM_DESCRIPTION_MAX_LENGTH,
             self::ITEM_DESCRIPTION_MAX_BYTES
         );

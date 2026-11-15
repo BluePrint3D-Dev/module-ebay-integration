@@ -102,6 +102,10 @@
                     <source_model>BluePrint3D\EbayIntegration\Model\Config\Source\UnsupportedOptions</source_model>
                     <comment><![CDATA[How should the sync engine handle custom options that eBay does not support (e.g. more than 2 priced dropdowns, or a multi-select)?<br/><b>Strict:</b> Abort the sync completely and log an error.<br/><b>Lenient:</b> Strip unsupported options, sync what it can, and log a warning.]]></comment>
                 </field>
+                <field id="default_personalisation_note" translate="label" type="textarea" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Default Personalisation Note</label>
+                    <comment><![CDATA[Shown at the top of the eBay description of personalisable products, telling buyers what to type in eBay's personalisation box. A product's own "eBay Personalisation Note" overrides it. Leave empty for no note.]]></comment>
+                </field>
                 <field id="upgrade_notice" translate="label" type="button" sortOrder="1" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Freemium Version</label>
                     <frontend_model>BluePrint3D\EbayIntegration\Block\Adminhtml\System\Config\UpgradeButton</frontend_model>

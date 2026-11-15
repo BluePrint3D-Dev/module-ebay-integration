@@ -230,6 +230,60 @@ class PayloadBuilderTest extends TestCase
         $this->assertStringNotContainsString('data-content-type', $offer['listingDescription']);
     }
 
+    public function testProductNoteIsPutAtTheTopOfBothDescriptions(): void
+    {
+        $item = $this->builder()->buildInventoryItem(
+            $this->product(['ebay_personalisation_note' => "Name & age\nUp to 5 colours"]),
+            null
+        );
+
+        $this->assertStringStartsWith('Personalisation: Name & age', $item['product']['description']);
+        $this->assertStringContainsString('Up to 5 colours', $item['product']['description']);
+        $this->assertStringEndsWith('Desc', $item['product']['description']);
+
+        $this->fullPolicies();
+        $offer = $this->builder()->buildOffer(
+            $this->product(['ebay_personalisation_note' => 'Name & age']),
+            '183341'
+        );
+        $this->assertStringStartsWith(
+            '<p><strong>Personalisation:</strong> Name &amp; age</p>',
+            $offer['listingDescription']
+        );
+    }
+
+    public function testStoreDefaultNoteAppliesToPersonalisableProductsOnly(): void
+    {
+        $this->config['ebay_integration/sync_settings/default_personalisation_note'] = 'Type your details';
+        $this->config['ebay_integration/listing_defaults/default_item_specifics'] = 'Personalise=Yes';
+        $personalisable = $this->builder()->getPersonalisationNote($this->product());
+        $this->assertSame('Type your details', $personalisable);
+
+        $this->config['ebay_integration/listing_defaults/default_item_specifics'] = 'Colour=Red';
+        $this->assertSame('', $this->builder()->getPersonalisationNote($this->product()));
+    }
+
+    public function testProductNoteBeatsTheStoreDefaultAndBlankFallsBack(): void
+    {
+        $this->config['ebay_integration/sync_settings/default_personalisation_note'] = 'Default';
+        $this->config['ebay_integration/listing_defaults/default_item_specifics'] = 'Personalise=Yes';
+
+        $this->assertSame(
+            'Mine',
+            $this->builder()->getPersonalisationNote($this->product(['ebay_personalisation_note' => ' Mine ']))
+        );
+        $this->assertSame(
+            'Default',
+            $this->builder()->getPersonalisationNote($this->product(['ebay_personalisation_note' => '  ']))
+        );
+    }
+
+    public function testNoNoteLeavesDescriptionsUnchanged(): void
+    {
+        $item = $this->builder()->buildInventoryItem($this->product(), null);
+        $this->assertSame('Desc', $item['product']['description']);
+    }
+
     public function testDescriptionFallsBackToName(): void
     {
         $item = $this->builder()->buildInventoryItem($this->product(['description' => '']), null);
