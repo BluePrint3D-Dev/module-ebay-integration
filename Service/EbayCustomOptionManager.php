@@ -38,6 +38,11 @@ class EbayCustomOptionManager
     private const PERSONALIZATION_CHAR_LIMIT = 250;
 
     /**
+     * eBay's limit for a single item specific value, which is what a variation choice becomes.
+     */
+    private const VALUE_CHAR_LIMIT = 65;
+
+    /**
      * Cap on priced dropdowns synced as eBay Variations, matching Etsy's own limit -
      * not an eBay platform restriction, just keeping scope consistent across both
      * integrations rather than over-building a distinct limit here.
@@ -436,7 +441,7 @@ class EbayCustomOptionManager
      */
     private function makeUniqueLabel(string $title, array $usedLabels): string
     {
-        $label = mb_substr($title, 0, 50);
+        $label = mb_substr($title, 0, self::VALUE_CHAR_LIMIT);
 
         if (!isset($usedLabels[$label])) {
             return $label;
@@ -444,7 +449,7 @@ class EbayCustomOptionManager
 
         for ($suffix = 2; $suffix <= 99; $suffix++) {
             $marker = " ({$suffix})";
-            $candidate = rtrim(mb_substr($title, 0, 50 - mb_strlen($marker))) . $marker;
+            $candidate = rtrim(mb_substr($title, 0, self::VALUE_CHAR_LIMIT - mb_strlen($marker))) . $marker;
 
             if (!isset($usedLabels[$candidate])) {
                 return $candidate;

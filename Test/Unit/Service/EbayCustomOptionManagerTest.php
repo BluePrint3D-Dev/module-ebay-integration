@@ -215,6 +215,17 @@ class EbayCustomOptionManagerTest extends TestCase
         $this->assertSame([], $this->manager(true)->extractPricedDropdowns($product));
     }
 
+    public function testVariationLabelsKeepUpToSixtyFiveCharacters(): void
+    {
+        $long = str_repeat('a', 60);
+        $tooLong = str_repeat('b', 80);
+        $product = $this->product([$this->option('drop_down', 'Line', true, [[$long, 0], [$tooLong, 0]])]);
+
+        $labels = array_column($this->manager(true)->extractPricedDropdowns($product)[0]['values'], 'label');
+
+        $this->assertSame([$long, str_repeat('b', 65)], $labels);
+    }
+
     public function testSingleChoiceDropdownIsNotAVariation(): void
     {
         $product = $this->product([$this->option('drop_down', 'Only', true, [['One', 0]])]);
