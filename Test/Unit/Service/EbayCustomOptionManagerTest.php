@@ -196,10 +196,23 @@ class EbayCustomOptionManagerTest extends TestCase
     public function testLongUnpricedListStaysInText(): void
     {
         $values = array_map(fn ($i) => ['Choice ' . $i, 0], range(1, 11));
-        $product = $this->product([$this->option('drop_down', 'Pick', true, $values)]);
+        $product = $this->product([$this->option('drop_down', 'Pick', false, $values)]);
 
         $this->assertSame([], $this->manager(true)->extractPricedDropdowns($product));
         $this->assertNotNull($this->manager(true)->extractPersonalizationInstructions($product));
+    }
+
+    public function testLongRequiredListIsAVariationUpToThirtyChoices(): void
+    {
+        $values = array_map(fn ($i) => ['Rank ' . $i, 0], range(1, 30));
+        $product = $this->product([$this->option('drop_down', 'Rank', true, $values)]);
+
+        $this->assertSame(['Rank'], array_column($this->manager(true)->extractPricedDropdowns($product), 'title'));
+
+        $values[] = ['Rank 31', 0];
+        $product = $this->product([$this->option('drop_down', 'Rank', true, $values)]);
+
+        $this->assertSame([], $this->manager(true)->extractPricedDropdowns($product));
     }
 
     public function testSingleChoiceDropdownIsNotAVariation(): void

@@ -51,6 +51,12 @@ class EbayCustomOptionManager
     private const MAX_UNPRICED_VALUES = 10;
 
     /**
+     * A required dropdown is a choice the buyer has to make (a rank, say), so a longer list still becomes
+     * a variation instead of being squeezed into the personalization text.
+     */
+    private const MAX_REQUIRED_UNPRICED_VALUES = 30;
+
+    /**
      * eBay allows at most 250 variations (value combinations) in one listing.
      */
     private const MAX_VARIATION_COMBINATIONS = 250;
@@ -298,7 +304,7 @@ class EbayCustomOptionManager
     }
 
     /**
-     * A dropdown/radio with a few choices, none of which changes the price.
+     * A dropdown/radio with a manageable number of choices, none of which changes the price.
      *
      * @param array $option
      * @return bool
@@ -310,7 +316,9 @@ class EbayCustomOptionManager
         }
         $count = count($this->valueTitles($option));
 
-        return $count >= 2 && $count <= self::MAX_UNPRICED_VALUES;
+        $limit = $option['is_required'] ? self::MAX_REQUIRED_UNPRICED_VALUES : self::MAX_UNPRICED_VALUES;
+
+        return $count >= 2 && $count <= $limit;
     }
 
     /**
