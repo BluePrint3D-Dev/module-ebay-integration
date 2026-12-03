@@ -109,6 +109,18 @@ class PayloadBuilderTest extends TestCase
         ];
     }
 
+    public function testProductPostagePolicyOverridesTheStoreDefault(): void
+    {
+        $this->fullPolicies();
+        $builder = $this->builder();
+
+        $own = $builder->buildOffer($this->product(['ebay_fulfillment_policy_id' => 'SLOW']), '1');
+        $blank = $builder->buildOffer($this->product(['ebay_fulfillment_policy_id' => '']), '1');
+
+        $this->assertSame('SLOW', $own['listingPolicies']['fulfillmentPolicyId']);
+        $this->assertSame('F', $blank['listingPolicies']['fulfillmentPolicyId']);
+    }
+
     public function testInventoryItemBasics(): void
     {
         $item = $this->builder()->buildInventoryItem($this->product(), null);

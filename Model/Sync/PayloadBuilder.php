@@ -240,7 +240,7 @@ class PayloadBuilder
         $qty = max(0, (int)$this->stockRegistry->getStockItem($product->getId())->getQty());
 
         $paymentPolicyId = $this->scopeConfig->getValue('ebay_integration/listing_defaults/payment_policy_id');
-        $fulfillmentPolicyId = $this->scopeConfig->getValue('ebay_integration/listing_defaults/fulfillment_policy_id');
+        $fulfillmentPolicyId = $this->getFulfillmentPolicyId($product);
         $returnPolicyId = $this->scopeConfig->getValue('ebay_integration/listing_defaults/return_policy_id');
         $merchantLocationKey = $this->scopeConfig->getValue('ebay_integration/listing_defaults/merchant_location_key');
 
@@ -285,6 +285,22 @@ class PayloadBuilder
                 ]
             ]
         ];
+    }
+
+    /**
+     * The product's own postage policy when one is chosen, otherwise the store default.
+     *
+     * @param Product $product
+     * @return string|null
+     */
+    private function getFulfillmentPolicyId(Product $product): ?string
+    {
+        $override = trim((string)$product->getData('ebay_fulfillment_policy_id'));
+        if ($override !== '') {
+            return $override;
+        }
+
+        return $this->scopeConfig->getValue('ebay_integration/listing_defaults/fulfillment_policy_id');
     }
 
     /**

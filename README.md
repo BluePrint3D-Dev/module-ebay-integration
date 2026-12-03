@@ -24,6 +24,7 @@ Save a product in Magento and the module creates or updates its eBay listing: ti
 - **Take over existing listings:** paste the eBay item number to adopt a listing instead of creating a duplicate.
 - **Clear results:** every sync records when it ran and either OK or what to fix.
 - **Safeguards:** *Strict* mode stops and tells you why; *Lenient* mode leaves out options eBay can't take and logs a warning.
+- **Per-product postage policy:** give a slower item its own eBay postage policy (and dispatch time) from the product page.
 
 ## 🚀 Free vs Pro
 This free edition syncs up to **20 products**. [eBay Integration Pro](https://github.com/BluePrint3D-Dev/module-ebay-integration-pro) adds unlimited products, eBay variations and price markup rules.
