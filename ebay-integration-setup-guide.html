@@ -679,7 +679,7 @@
       <ol class="flow">
         <li><strong>Enter the five values and save</strong><p>Save the configuration before connecting.</p></li>
         <li><strong>Click Connect to eBay</strong><p>You are taken to eBay to sign in and approve access.</p></li>
-        <li><strong>Return to Magento</strong><p>You land back on the configuration page with a message that you are authenticated. The module renews its access with eBay by itself from then on.</p></li>
+        <li><strong>Return to Magento</strong><p>You land back on the configuration page with a message that you are authenticated. That message is your confirmation. If you end up on an eBay page instead, stay signed in to eBay and click Connect to eBay again. The module renews its access with eBay by itself from then on.</p></li>
       </ol>
     </div>
   </section>
@@ -745,6 +745,7 @@
           <tr><td class="field-name">Sync to eBay</td><td>Yes lists the product and keeps it updated each time you save it.</td></tr>
           <tr><td class="field-name">eBay Condition</td><td>New by default. Other choices include New (other), Used grades, and For parts or not working.</td></tr>
           <tr><td class="field-name">eBay Personalisation Note</td><td>Text for the top of this product's eBay description. Leave blank to use the store default.</td></tr>
+          <tr><td class="field-name">eBay Postage Policy</td><td>A different postage (fulfilment) policy for this product, for example one with a longer dispatch time. Leave on Use the store default if unsure.</td></tr>
           <tr><td class="field-name">eBay Offer ID, eBay Listing ID</td><td>Filled in by the module. The Listing ID is the eBay item number.</td></tr>
           <tr><td class="field-name">eBay Last Sync Result</td><td>Filled in by the module after every sync: when it ran, and either OK or the reason it failed.</td></tr>
         </tbody>
@@ -835,6 +836,7 @@
         <li><b>Ending a listing.</b> Do this in Seller Hub. The module does not remove listings.</li>
         <li><b>Prices.</b> The price sent is the product's final price in Magento, in the marketplace's currency. Pro can add a markup for eBay.</li>
         <li><b>Pictures.</b> Use pictures that are reachable over HTTPS. eBay prefers large images, at least 500 pixels on the longest side.</li>
+        <li><b>Many variations.</b> Each combination is sent to eBay separately, so a product with dozens of them takes a while to save in Real-Time mode. If a proxy or CDN times the page out, check the Last Sync Result box before saving again, or use the Background Queue.</li>
         <li><b>Testing safely.</b> Switch Environment to Sandbox with Sandbox keys to try things without touching live listings.</li>
       </ul>
     </div>
