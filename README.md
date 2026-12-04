@@ -27,7 +27,7 @@ Save a product in Magento and the module creates or updates its eBay listing: ti
 - **Per-product postage policy:** give a slower item its own eBay postage policy (and dispatch time) from the product page.
 
 ## 🚀 Free vs Pro
-This free edition syncs up to **20 products**. [eBay Integration Pro](https://github.com/BluePrint3D-Dev/module-ebay-integration-pro) adds unlimited products, eBay variations and price markup rules.
+This free edition syncs up to **20 products**. [eBay Integration Pro](https://www.blueprint3d.dev/modules/ebay-integration-pro) adds unlimited products, eBay variations and price markup rules.
 
 ## 📋 Requirements
 - An eBay seller account with **Business Policies** on, and at least one Payment, Fulfillment and Return policy.

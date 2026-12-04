@@ -98,8 +98,15 @@ class ProductSaveObserver implements ObserverInterface
         $syncMode = $this->scopeConfig->getValue('ebay_integration/sync_settings/mode');
 
         if ($syncMode === 'realtime') {
+            // Free edition product limit.
+            if (!$this->queueManager->canQueueProduct((int)$product->getId())) {
+                $this->logger->warning("EBAY SYNC LIMIT REACHED: Product ID " . $product->getId() . " skipped.");
+                $this->messageManager->addErrorMessage($this->queueManager->getLimitMessage());
+                return;
+            }
             try {
                 $listingId = $this->productSync->syncRealTime($product);
+                $this->queueManager->recordSynced((int)$product->getId());
                 $report = $this->productSync->consumeReport();
                 $this->messageManager->addSuccessMessage(
                     $report ?? __("Synced to eBay. Listing (item) ID: %1", $listingId)

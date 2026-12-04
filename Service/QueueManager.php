@@ -80,11 +80,7 @@ class QueueManager
                 'ebay_integration/sync_settings/unsupported_options'
             ) ?: 'strict';
 
-            $message = sprintf(
-                "Freemium limit reached (%d products). " .
-                "Upgrade to eBay Integration Pro at blueprint3d.dev for unlimited product syncs!",
-                self::FREE_TIER_PRODUCT_LIMIT
-            );
+            $message = $this->getLimitMessage();
 
             $this->logger->warning("EBAY SYNC LIMIT REACHED: Product ID {$productId} skipped.");
 
@@ -157,6 +153,46 @@ class QueueManager
         $totalQueuedProducts = (int)$connection->fetchOne($selectCount);
 
         return $totalQueuedProducts < self::FREE_TIER_PRODUCT_LIMIT;
+    }
+
+    /**
+     * Message shown when the freemium product limit is reached
+     *
+     * @return string
+     */
+    public function getLimitMessage(): string
+    {
+        return sprintf(
+            "Freemium limit reached (%d products). " .
+            "Upgrade to eBay Integration Pro at blueprint3d.dev for unlimited product syncs!",
+            self::FREE_TIER_PRODUCT_LIMIT
+        );
+    }
+
+    /**
+     * Record a product that was synced straight from a save, outside the background queue.
+     *
+     * The row is stored as complete, so the cron never syncs it a second time.
+     *
+     * @param int $productId
+     * @return void
+     */
+    public function recordSynced(int $productId): void
+    {
+        $connection = $this->resourceConnection->getConnection();
+        $tableName = $connection->getTableName('blueprint3d_ebay_queue');
+
+        $select = $connection->select()
+            ->from($tableName, 'queue_id')
+            ->where('product_id = ?', $productId);
+        $queueId = $connection->fetchOne($select);
+
+        if ($queueId) {
+            $this->updateStatus((int)$queueId, 'complete');
+            return;
+        }
+
+        $connection->insert($tableName, ['product_id' => $productId, 'status' => 'complete', 'message' => null]);
     }
 
     /**
