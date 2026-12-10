@@ -453,6 +453,29 @@ class EbayCustomOptionManager
     }
 
     /**
+     * The product's own custom options, with their choices.
+     *
+     * During an admin save the product still holds the options as they were posted, where a dropdown's
+     * choices are not readable with getValues(). Syncing those would silently list the product without
+     * its variations, so the saved options are read back from the database instead.
+     *
+     * @param Product $product
+     * @return iterable
+     */
+    private function getNativeOptions(Product $product): iterable
+    {
+        $options = $product->getOptions() ?: [];
+
+        foreach ($options as $option) {
+            if (in_array($option->getType(), ['drop_down', 'radio'], true) && !$option->getValues()) {
+                return $product->getProductOptionsCollection();
+            }
+        }
+
+        return $options;
+    }
+
+    /**
      * Load native and shared options into one normalized shape.
      *
      * Both personalization and priced-dropdown extraction share the same source data.
@@ -464,7 +487,7 @@ class EbayCustomOptionManager
     {
         $normalized = [];
 
-        foreach ($product->getOptions() ?: [] as $option) {
+        foreach ($this->getNativeOptions($product) as $option) {
             $values = [];
             foreach ($option->getValues() ?: [] as $value) {
                 $values[] = [

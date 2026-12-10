@@ -125,6 +125,27 @@ class EbayCustomOptionManagerTest extends TestCase
         $this->assertFalse($manager->isVariationSyncAvailable());
     }
 
+    public function testChoicesAreReadBackWhenAJustSavedProductHasNone(): void
+    {
+        $product = $this->product([$this->option('drop_down', 'Back of card', true)]);
+        $product->expects($this->atLeastOnce())->method('getProductOptionsCollection')->willReturn([
+            $this->option('drop_down', 'Back of card', true, [['Left blank', 0], ['Printed message', 2]]),
+        ]);
+
+        $dropdowns = $this->manager(true)->extractPricedDropdowns($product);
+
+        $this->assertSame('Back of card', $dropdowns[0]['title']);
+        $this->assertSame([0.0, 2.0], array_column($dropdowns[0]['values'], 'price'));
+    }
+
+    public function testOptionsThatAlreadyHaveChoicesAreNotReadAgain(): void
+    {
+        $product = $this->product([$this->option('drop_down', 'Colour', true, [['Red', 1]])]);
+        $product->expects($this->never())->method('getProductOptionsCollection');
+
+        $this->assertCount(1, $this->manager(true)->extractPricedDropdowns($product));
+    }
+
     public function testNoOptionsMeansNoInstructions(): void
     {
         $this->assertNull($this->manager()->extractPersonalizationInstructions($this->product([])));
