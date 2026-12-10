@@ -215,6 +215,10 @@ class EbayCustomOptionManager
 
         $handlingMode = $this->scopeConfig->getValue('ebay_integration/sync_settings/unsupported_options') ?: 'strict';
         $options = $this->getNormalizedOptions($product);
+        $takenOver = $this->takenOverNames($product);
+        if ($takenOver !== null) {
+            return $this->selectTakenOverOptions($options, $takenOver, $handlingMode);
+        }
         $selected = [];
 
         foreach ($options as $index => $option) {
@@ -245,6 +249,92 @@ class EbayCustomOptionManager
         ksort($selected);
 
         return $this->withinCombinationLimit($selected, $handlingMode);
+    }
+
+    /**
+     * The choice dropdowns a taken-over listing cannot show as variations, described for the buyer.
+     *
+     * These are dropdowns that would be variations on a new listing but were not part of the listing
+     * when it was taken over, so the buyer has to be asked to type their choice instead.
+     *
+     * @param Product $product
+     * @return string|null E.g. "Design Style (Classic/Modern)"; null when there are none.
+     * @throws LocalizedException
+     */
+    public function describeChoicesOutsideTakeover(Product $product): ?string
+    {
+        if (!$this->isVariationSyncAvailable() || $this->takenOverNames($product) === null) {
+            return null;
+        }
+
+        $variations = $this->selectVariationOptions($product);
+        $parts = [];
+        foreach ($this->getNormalizedOptions($product) as $index => $option) {
+            if (isset($variations[$index]) || !$this->isSmallChoice($option)) {
+                continue;
+            }
+            $part = $this->describeOption($option);
+            if ($part !== null) {
+                $parts[] = $part;
+            }
+        }
+
+        return $parts ? implode('; ', $parts) : null;
+    }
+
+    /**
+     * The dropdown titles that were variations when the product's eBay listing was taken over.
+     *
+     * A variation property cannot be added to a live eBay listing without replacing every variation it
+     * has, which ends the listing. So a taken-over listing keeps exactly the ones it came with.
+     *
+     * @param Product $product
+     * @return string[]|null Null for a listing this module created; empty for a taken-over single item.
+     */
+    private function takenOverNames(Product $product): ?array
+    {
+        $map = json_decode((string)$product->getData('ebay_sku_map'), true);
+        if (!is_array($map)) {
+            return null;
+        }
+        if (isset($map['single'])) {
+            return [];
+        }
+        if (empty($map['group']) || empty($map['names'])) {
+            return null;
+        }
+
+        return array_map('strval', array_keys($map['names']));
+    }
+
+    /**
+     * Only the dropdowns the taken-over listing already varies by.
+     *
+     * A different dropdown that changes the price cannot be represented, so it counts as unsupported.
+     *
+     * @param array $options Normalized options.
+     * @param string[] $names Dropdown titles from the takeover.
+     * @param string $mode
+     * @return array Position => normalized option
+     * @throws LocalizedException
+     */
+    private function selectTakenOverOptions(array $options, array $names, string $mode): array
+    {
+        $selected = [];
+        foreach ($options as $index => $option) {
+            $isChoice = in_array($option['type'], ['drop_down', 'radio'], true);
+            if ($isChoice && in_array(mb_substr($option['title'], 0, 50), $names, true)) {
+                $selected[$index] = $option;
+            } elseif ($this->isPricedDropdown($option)) {
+                $this->handleUnsupported(
+                    "\"{$option['title']}\" changes the price but was not a variation when this listing was "
+                    . "taken over from eBay, so eBay cannot charge for it.",
+                    $mode
+                );
+            }
+        }
+
+        return $selected;
     }
 
     /**

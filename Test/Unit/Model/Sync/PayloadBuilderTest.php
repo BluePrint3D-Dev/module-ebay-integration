@@ -290,6 +290,19 @@ class PayloadBuilderTest extends TestCase
         );
     }
 
+    public function testChoicesTheListingCannotOfferAreAskedForInTheNote(): void
+    {
+        $product = $this->product([
+            'ebay_personalisation_note' => 'Name and age',
+            'ebay_choices_to_ask_for' => 'Design Style (Classic/Modern)',
+        ]);
+
+        $this->assertSame(
+            "Name and age\nPlease also tell us your choice of: Design Style (Classic/Modern)",
+            $this->builder()->getPersonalisationNote($product)
+        );
+    }
+
     public function testNoNoteLeavesDescriptionsUnchanged(): void
     {
         $item = $this->builder()->buildInventoryItem($this->product(), null);

@@ -187,8 +187,13 @@ class ProductSync
         }
 
         try {
-            $pricedDropdowns = $this->customOptionManager->extractPricedDropdowns($product);
             $this->forgetPreviousListing($product);
+            $pricedDropdowns = $this->customOptionManager->extractPricedDropdowns($product);
+            // Read by the payload builder, which asks the buyer for these in the description.
+            $product->setData(
+                'ebay_choices_to_ask_for',
+                $this->customOptionManager->describeChoicesOutsideTakeover($product)
+            );
 
             if ($this->needsAdoption($product)) {
                 return $this->adoptListing($product, $pricedDropdowns);
@@ -272,6 +277,38 @@ class ProductSync
             . 'ID on the product, and save to list it fresh.',
             $hasVariations ? 'has variations' : 'is a single item',
             $wantsVariations ? 'has options that need variations' : 'has no options that make variations'
+        ));
+    }
+
+    /**
+     * A taken-over listing must keep every variation it currently has on eBay.
+     *
+     * The takeover record can fall behind the listing (one relisted by hand, say), so the offers stored on
+     * the product are checked as well as the record.
+     *
+     * @param Product $product
+     * @param string[] $variantSkus The SKUs about to be sent.
+     * @return void
+     * @throws LocalizedException
+     */
+    private function assertKeepsLiveVariations(Product $product, array $variantSkus): void
+    {
+        if (trim((string)$product->getData('ebay_listing_id')) === '') {
+            return;
+        }
+
+        $live = array_map('strval', array_keys($this->decodeOfferIdMap($product->getData('ebay_offer_id'))));
+        $dropped = array_diff($live, $variantSkus);
+        if (!$dropped) {
+            return;
+        }
+
+        throw new LocalizedException(__(
+            'Nothing was sent to eBay. %1 variation(s) now on the live listing would be removed, which can end '
+            . 'it. The record of this listing\'s takeover is out of date; contact support, or end the listing '
+            . 'in eBay Seller Hub, clear eBay Listing ID and eBay Offer ID on the product, and save to list it '
+            . 'fresh.',
+            count($dropped)
         ));
     }
 
@@ -850,6 +887,9 @@ class ProductSync
 
         if (!$groupPayload) {
             return $this->syncAsSingleOffer($product, $categoryId);
+        }
+        if ($adopted) {
+            $this->assertKeepsLiveVariations($product, $groupPayload['group']['variantSKUs']);
         }
 
         $existingGroup = [];

@@ -411,6 +411,25 @@ class PayloadBuilder
     }
 
     /**
+     * The full note for the top of the description.
+     *
+     * Adds a request for any choice the listing cannot offer as a variation (see ProductSync).
+     *
+     * @param Product $product
+     * @return string Empty when there is nothing to say.
+     */
+    public function getPersonalisationNote(Product $product): string
+    {
+        $note = $this->getBaseNote($product);
+        $choices = trim((string)$product->getData('ebay_choices_to_ask_for'));
+        if ($choices === '') {
+            return $note;
+        }
+
+        return trim($note . "\n" . 'Please also tell us your choice of: ' . $choices);
+    }
+
+    /**
      * The note telling buyers what to type in eBay's personalisation box.
      *
      * The product's own note wins. Otherwise the store default applies to personalisable products,
@@ -419,7 +438,7 @@ class PayloadBuilder
      * @param Product $product
      * @return string Empty when there is no note.
      */
-    public function getPersonalisationNote(Product $product): string
+    private function getBaseNote(Product $product): string
     {
         $note = trim((string)$product->getData('ebay_personalisation_note'));
         if ($note !== '') {

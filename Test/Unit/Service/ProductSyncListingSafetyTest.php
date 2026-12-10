@@ -178,6 +178,21 @@ class ProductSyncListingSafetyTest extends TestCase
         $this->assertSame([], $this->writes());
     }
 
+    public function testAnOutOfDateTakeoverRecordCannotRemoveLiveVariations(): void
+    {
+        // Taken over as c1/c2, later relisted by hand as SKU-V1/V2: the record still names c1/c2.
+        $variants = [VariantMatcher::comboKey(['S']) => 'c1', VariantMatcher::comboKey(['L']) => 'c2'];
+        $this->dropdowns = [$this->dropdown('Size', ['S', 'L'])];
+        $product = $this->product([
+            'ebay_listing_id' => '111',
+            'ebay_offer_id' => '{"SKU-V1":"o1","SKU-V2":"o2"}',
+            'ebay_sku_map' => json_encode(['group' => 'G', 'variants' => $variants, 'names' => ['Size' => 'Size']]),
+        ]);
+
+        $this->assertSyncFails($product, 'would be removed');
+        $this->assertSame([], $this->writes());
+    }
+
     public function testASingleItemListingIsNotTurnedIntoVariations(): void
     {
         $this->dropdowns = [$this->dropdown('Size', ['S', 'L'])];

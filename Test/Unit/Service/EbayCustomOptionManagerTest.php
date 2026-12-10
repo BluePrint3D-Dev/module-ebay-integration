@@ -288,6 +288,72 @@ class EbayCustomOptionManagerTest extends TestCase
         $this->manager(true)->extractPricedDropdowns($this->product([$dd('One'), $dd('Two'), $dd('Three')]));
     }
 
+    private function takenOver(array $options, array $map): Product
+    {
+        $product = $this->createMock(Product::class);
+        $product->method('getOptions')->willReturn($options);
+        $product->method('getId')->willReturn(1);
+        $product->method('getData')->willReturnCallback(
+            fn ($key = '') => $key === 'ebay_sku_map' ? json_encode($map) : null
+        );
+
+        return $product;
+    }
+
+    public function testATakenOverListingKeepsOnlyTheVariationsItCameWith(): void
+    {
+        $product = $this->takenOver(
+            [
+                $this->option('drop_down', 'Size', true, [['S', 0], ['L', 2.0]]),
+                $this->option('drop_down', 'Design Style', true, [['Classic', 0], ['Modern', 0]]),
+                $this->option('field', 'Name', true),
+            ],
+            ['group' => 'G', 'variants' => ['s' => 'c1'], 'names' => ['Size' => 'Size (Width)']]
+        );
+        $manager = $this->manager(true);
+
+        $this->assertSame(['Size'], array_column($manager->extractPricedDropdowns($product), 'title'));
+        $this->assertSame(
+            'Design Style (Classic/Modern); Name',
+            $manager->extractPersonalizationInstructions($product)
+        );
+        $this->assertSame('Design Style (Classic/Modern)', $manager->describeChoicesOutsideTakeover($product));
+    }
+
+    public function testATakenOverSingleItemGainsNoVariations(): void
+    {
+        $product = $this->takenOver(
+            [$this->option('drop_down', 'Style', true, [['A', 0], ['B', 0]])],
+            ['single' => 'sku']
+        );
+
+        $this->assertSame([], $this->manager(true)->extractPricedDropdowns($product));
+        $this->assertSame('Style (A/B)', $this->manager(true)->describeChoicesOutsideTakeover($product));
+    }
+
+    public function testANewPricedDropdownOnATakenOverListingIsRefusedInStrictMode(): void
+    {
+        $this->mode = 'strict';
+        $product = $this->takenOver(
+            [
+                $this->option('drop_down', 'Size', true, [['S', 0], ['L', 2.0]]),
+                $this->option('drop_down', 'Gift box', true, [['No', 0], ['Yes', 3.0]]),
+            ],
+            ['group' => 'G', 'variants' => ['s' => 'c1'], 'names' => ['Size' => 'Size']]
+        );
+
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage('Gift box');
+        $this->manager(true)->extractPricedDropdowns($product);
+    }
+
+    public function testAListingTheModuleCreatedHasNothingToAskFor(): void
+    {
+        $product = $this->product([$this->option('drop_down', 'Style', true, [['A', 0], ['B', 0]])]);
+
+        $this->assertNull($this->manager(true)->describeChoicesOutsideTakeover($product));
+    }
+
     public function testDuplicateValueLabelsGetUniqueSuffixes(): void
     {
         $product = $this->product([$this->option('drop_down', 'Size', true, [['Big', 0], ['Big', 1.0]])]);
