@@ -163,6 +163,16 @@ class PayloadBuilder
         }
 
         $aspects = $this->getItemSpecifics($product);
+
+        // Some categories (Men's Wallets, for one) reject a listing with error "BrandMPN" unless the
+        // brand and part number arrive together as product fields, not only as item specifics.
+        $mpn = trim((string)($aspects['MPN'][0] ?? ''));
+        $pairedBrand = $brand ?? trim((string)($aspects['Brand'][0] ?? ''));
+        if ($mpn !== '' && $pairedBrand !== '') {
+            $productSection['brand'] = mb_substr($pairedBrand, 0, self::ASPECT_VALUE_MAX_LENGTH);
+            $productSection['mpn'] = mb_substr($mpn, 0, self::ASPECT_VALUE_MAX_LENGTH);
+        }
+
         if ($brand !== null && !isset($aspects['Brand'])) {
             // Also sent as a specific, so it replaces a Brand an adopted listing already carries.
             $aspects['Brand'] = [$brand];

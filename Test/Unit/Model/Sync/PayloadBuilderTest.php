@@ -336,6 +336,37 @@ class PayloadBuilderTest extends TestCase
         $this->assertSame(65, mb_strlen($item['product']['brand']));
     }
 
+    public function testMpnItemSpecificIsSentWithTheBrand(): void
+    {
+        $this->config['ebay_integration/listing_defaults/default_brand'] = 'Default Co';
+        $this->config['ebay_integration/listing_defaults/default_item_specifics'] = 'MPN=Does not apply';
+
+        $item = $this->builder()->buildInventoryItem($this->product(), null);
+
+        $this->assertSame('Default Co', $item['product']['brand']);
+        $this->assertSame('Does not apply', $item['product']['mpn']);
+    }
+
+    public function testMpnUsesTheBrandItemSpecificWhenThereIsNoOtherBrand(): void
+    {
+        $this->config['ebay_integration/listing_defaults/default_item_specifics']
+            = "Brand=Unbranded\nMPN=Does not apply";
+
+        $item = $this->builder()->buildInventoryItem($this->product(), null);
+
+        $this->assertSame('Unbranded', $item['product']['brand']);
+        $this->assertSame('Does not apply', $item['product']['mpn']);
+    }
+
+    public function testNoMpnIsSentUnlessSet(): void
+    {
+        $this->config['ebay_integration/listing_defaults/default_brand'] = 'Default Co';
+
+        $item = $this->builder()->buildInventoryItem($this->product(), null);
+
+        $this->assertArrayNotHasKey('mpn', $item['product']);
+    }
+
     public function testImageUrlsAreOrderedByPositionAndCappedAtTwentyFour(): void
     {
         $images = [];
