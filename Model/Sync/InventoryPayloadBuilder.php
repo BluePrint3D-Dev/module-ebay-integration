@@ -15,6 +15,7 @@
 namespace BluePrint3D\EbayIntegration\Model\Sync;
 
 use Magento\Catalog\Model\Product;
+use Magento\Framework\Exception\LocalizedException;
 
 /**
  * Class InventoryPayloadBuilder
@@ -46,6 +47,7 @@ class InventoryPayloadBuilder
      *     key => eBay SKU, 'names' => Magento dropdown title => eBay variation name]. Its own keys, SKUs
      *     and variation names are used instead of generated ones.
      * @return array|null Null when there are no priced dropdowns to sync.
+     * @throws LocalizedException When a taken-over listing would lose variations it already has.
      */
     public function build(
         Product $product,
@@ -131,6 +133,8 @@ class InventoryPayloadBuilder
             ];
         }
 
+        $this->assertNothingDropped((array)($adopted['variants'] ?? []), $variantSkus);
+
         $group = [
             'title' => $sharedInventoryItemFields['title'],
             'description' => $sharedInventoryItemFields['description'],
@@ -149,6 +153,34 @@ class InventoryPayloadBuilder
             'group' => $group,
             'variants' => $variants,
         ];
+    }
+
+    /**
+     * Refuse to build a taken-over listing that leaves out any variation eBay already has.
+     *
+     * Updating the group without them removes them from the live listing, and when none are left eBay
+     * ends it. It happens when an option is added, removed or reworded after the takeover.
+     *
+     * @param array $adoptedVariants Combination key => eBay SKU, from the takeover.
+     * @param string[] $variantSkus The SKUs about to be sent.
+     * @return void
+     * @throws LocalizedException
+     */
+    private function assertNothingDropped(array $adoptedVariants, array $variantSkus): void
+    {
+        $dropped = array_diff(array_values($adoptedVariants), $variantSkus);
+        if (!$dropped) {
+            return;
+        }
+
+        throw new LocalizedException(__(
+            'Nothing was sent to eBay. This listing was taken over from eBay with %1 variation(s), and the '
+            . 'product\'s options now leave out %2 of them, which would end the live listing. Put the '
+            . 'options back the way they were, or end the listing in eBay Seller Hub, clear eBay Listing ID '
+            . 'and eBay Offer ID on the product, and save to list it fresh.',
+            count($adoptedVariants),
+            count($dropped)
+        ));
     }
 
     /**

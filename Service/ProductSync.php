@@ -188,10 +188,12 @@ class ProductSync
 
         try {
             $pricedDropdowns = $this->customOptionManager->extractPricedDropdowns($product);
+            $this->forgetPreviousListing($product);
 
             if ($this->needsAdoption($product)) {
                 return $this->adoptListing($product, $pricedDropdowns);
             }
+            $this->assertSameListingShape($product, !empty($pricedDropdowns));
 
             if (!empty($pricedDropdowns)) {
                 return $this->syncAsVariationGroup($product, $categoryId, $pricedDropdowns);
@@ -219,6 +221,146 @@ class ProductSync
 
             throw new LocalizedException(__('%1%2%3', $label, $text, $ref));
         }
+    }
+
+    /**
+     * Start clean when both eBay IDs have been cleared from the product, to list it afresh.
+     *
+     * The stored SKU map belongs to the old listing and must not shape the new one.
+     *
+     * @param Product $product
+     * @return void
+     */
+    private function forgetPreviousListing(Product $product): void
+    {
+        if (trim((string)$product->getData('ebay_listing_id')) !== ''
+            || trim((string)$product->getData('ebay_offer_id')) !== ''
+            || trim((string)$product->getData('ebay_sku_map')) === ''
+        ) {
+            return;
+        }
+
+        $this->productAction->updateAttributes([$product->getId()], ['ebay_sku_map' => ''], 0);
+        $product->setData('ebay_sku_map', null);
+    }
+
+    /**
+     * Refuse to turn a live single-item listing into a variation listing, or the other way round.
+     *
+     * That cannot be done in place on eBay: the new items would sit unpublished beside the old listing.
+     *
+     * @param Product $product
+     * @param bool $wantsVariations
+     * @return void
+     * @throws LocalizedException
+     */
+    private function assertSameListingShape(Product $product, bool $wantsVariations): void
+    {
+        $offerId = trim((string)$product->getData('ebay_offer_id'));
+        if (trim((string)$product->getData('ebay_listing_id')) === '' || $offerId === '') {
+            return;
+        }
+
+        $hasVariations = $offerId[0] === '{';
+        if ($hasVariations === $wantsVariations) {
+            return;
+        }
+
+        throw new LocalizedException(__(
+            'Nothing was sent to eBay. The listing on eBay %1, but the product now %2. Put the options back '
+            . 'the way they were, or end the listing in eBay Seller Hub, clear eBay Listing ID and eBay Offer '
+            . 'ID on the product, and save to list it fresh.',
+            $hasVariations ? 'has variations' : 'is a single item',
+            $wantsVariations ? 'has options that need variations' : 'has no options that make variations'
+        ));
+    }
+
+    /**
+     * Whether eBay shows an offer as published on a listing that has not ended.
+     *
+     * @param string $offerId
+     * @return bool
+     */
+    private function isOfferLive(string $offerId): bool
+    {
+        $offer = $this->ebayClient->request('sell/inventory/v1/offer/' . rawurlencode($offerId));
+
+        return ($offer['status'] ?? '') === 'PUBLISHED'
+            && ($offer['listing']['listingStatus'] ?? '') !== 'ENDED';
+    }
+
+    /**
+     * Never report success for something buyers cannot see.
+     *
+     * @param string $offerId
+     * @param string $listingId
+     * @return void
+     * @throws LocalizedException
+     */
+    private function assertOfferLive(string $offerId, string $listingId): void
+    {
+        if ($this->isOfferLive($offerId)) {
+            return;
+        }
+
+        throw new LocalizedException(__(
+            'eBay is not showing this product as live: listing %1 has ended or part of it is unpublished. '
+            . 'Check it in eBay Seller Hub. To list it again, clear eBay Listing ID on the product and save.',
+            $listingId
+        ));
+    }
+
+    /**
+     * After updating an existing variation listing, confirm it is live and publish any variation added to it.
+     *
+     * @param array $offerIdMap SKU => offer ID, as just sent.
+     * @param array $knownOfferIds SKU => offer ID stored before this sync.
+     * @param string $groupKey
+     * @param string $marketplaceId
+     * @param string $listingId
+     * @return void
+     * @throws LocalizedException
+     */
+    private function confirmVariationsLive(
+        array $offerIdMap,
+        array $knownOfferIds,
+        string $groupKey,
+        string $marketplaceId,
+        string $listingId
+    ): void {
+        // One offer that was already there shows whether the listing itself is still up.
+        $candidates = array_intersect_key($offerIdMap, $knownOfferIds) ?: $offerIdMap;
+        $this->assertOfferLive((string)reset($candidates), $listingId);
+
+        $added = array_diff_key($offerIdMap, $knownOfferIds);
+        $unpublished = array_filter($added, fn ($offerId) => !$this->isOfferLive((string)$offerId));
+        if (!$unpublished) {
+            return;
+        }
+
+        $this->publishGroup($groupKey, $marketplaceId);
+        foreach ($unpublished as $offerId) {
+            $this->assertOfferLive((string)$offerId, $listingId);
+        }
+    }
+
+    /**
+     * Publish every offer of a variation group as one listing.
+     *
+     * @param string $groupKey
+     * @param string $marketplaceId
+     * @return string|null The listing ID.
+     * @throws LocalizedException
+     */
+    private function publishGroup(string $groupKey, string $marketplaceId): ?string
+    {
+        $response = $this->ebayClient->request(
+            'sell/inventory/v1/offer/publish_by_inventory_item_group',
+            'POST',
+            ['inventoryItemGroupKey' => $groupKey, 'marketplaceId' => $marketplaceId]
+        );
+
+        return $response['listingId'] ?? null;
     }
 
     /**
@@ -640,7 +782,9 @@ class ProductSync
         // 3. PUBLISH (only needed once - a later PUT to an already-published offer
         // propagates to the live listing automatically without republishing).
         $listingId = $product->getData('ebay_listing_id');
-        if ($offerId && !$listingId) {
+        if ($offerId && $listingId) {
+            $this->assertOfferLive((string)$offerId, (string)$listingId);
+        } elseif ($offerId) {
             $listingId = $this->publishOffer($offerId);
             if ($listingId) {
                 $this->productAction->updateAttributes([$product->getId()], ['ebay_listing_id' => $listingId], 0);
@@ -771,24 +915,26 @@ class ProductSync
             );
         }
 
-        $this->productAction->updateAttributes(
+        $saveOfferIds = fn () => $this->productAction->updateAttributes(
             [$product->getId()],
             ['ebay_offer_id' => $this->json->serialize($offerIdMap)],
             0
         );
 
-        // 4. PUBLISH THE WHOLE GROUP AS ONE MULTI-VARIATION LISTING (only once)
+        // 4. PUBLISH THE WHOLE GROUP AS ONE MULTI-VARIATION LISTING, or confirm the existing one is live.
         $listingId = $product->getData('ebay_listing_id');
-        if (!$listingId) {
-            $response = $this->ebayClient->request(
-                'sell/inventory/v1/offer/publish_by_inventory_item_group',
-                'POST',
-                ['inventoryItemGroupKey' => $groupKey, 'marketplaceId' => $marketplaceId]
-            );
-            $listingId = $response['listingId'] ?? null;
-            if ($listingId) {
-                $this->productAction->updateAttributes([$product->getId()], ['ebay_listing_id' => $listingId], 0);
-            }
+        if ($listingId) {
+            $this->confirmVariationsLive($offerIdMap, $existingOfferIds, $groupKey, $marketplaceId, (string)$listingId);
+            // Saved only now, so a variation that failed to publish is treated as new again next time.
+            $saveOfferIds();
+
+            return $listingId;
+        }
+
+        $saveOfferIds();
+        $listingId = $this->publishGroup($groupKey, $marketplaceId);
+        if ($listingId) {
+            $this->productAction->updateAttributes([$product->getId()], ['ebay_listing_id' => $listingId], 0);
         }
 
         return $listingId;
